@@ -19,5 +19,6 @@
   "consent": {"live_taps": false, "live_serial": null},
   "park_on_unknown": true,
   "tap_delay_ms": 0,
+  "render_wait_ms": 800,
   "templates_dir": null
 }

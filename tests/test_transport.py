@@ -77,6 +77,8 @@ class AdbTransportTests(unittest.TestCase):
 
         def fake_run(args):
             calls.append(list(args))
+            if list(args) == ["devices"]:
+                return b"List of devices attached\n127.0.0.1:5556\tdevice\n"
             return b""
 
         transport._run = fake_run
@@ -84,6 +86,7 @@ class AdbTransportTests(unittest.TestCase):
         transport.tap(1, 2)
         self.assertEqual(calls, [
             ["connect", "127.0.0.1:5556"],
+            ["devices"],
             ["-s", "127.0.0.1:5556", "shell", "input", "tap", "1", "2"],
         ])
 

@@ -39,6 +39,7 @@ DEFAULT_CONFIG = {
     "consent": {"live_taps": False, "live_serial": None},
     "park_on_unknown": True,
     "tap_delay_ms": 0,
+    "render_wait_ms": 800,
     "templates_dir": None,
 }
 
@@ -186,6 +187,9 @@ def _check(cfg):
 
     if not _is_int(cfg["tap_delay_ms"]) or cfg["tap_delay_ms"] < 0:
         errors.append("tap_delay_ms: expected an integer >= 0")
+
+    if not _is_int(cfg["render_wait_ms"]) or cfg["render_wait_ms"] < 0:
+        errors.append("render_wait_ms: expected an integer >= 0")
 
     if cfg["templates_dir"] is not None and not isinstance(cfg["templates_dir"], str):
         errors.append("templates_dir: expected null or a path string")

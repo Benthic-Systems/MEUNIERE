@@ -92,6 +92,10 @@
     },
     "park_on_unknown": {"const": true},
     "tap_delay_ms": {"type": "integer", "minimum": 0},
+    "render_wait_ms": {
+      "type": "integer", "minimum": 0,
+      "description": "Live only: settle time after a tap sequence before the next screencap. Unvalidated against a guest."
+    },
     "templates_dir": {"oneOf": [{"type": "null"}, {"type": "string"}]}
   }
 }

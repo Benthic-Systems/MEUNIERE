@@ -1,0 +1,400 @@
+"""Live command tests.  Every adb interaction is mocked; no process runs.
+
+The tests pin the exact adb argv, the fail-closed consent and device
+checks, the np-aware refusal, park-with-zero-taps and the live audit
+schema.  ``subprocess.run`` is patched in every test that could reach the
+transport; a test never touches a device.
+"""
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import cv2
+import numpy as np
+
+from zerosail_driver import cli, policy
+from zerosail_driver.constants import ADB_PATH, PINNED_SERIAL
+from zerosail_driver.transport import AdbTransport, TransportError
+
+CONSENT = {"live_taps": True, "live_serial": PINNED_SERIAL}
+DEVICES_OUT = ("List of devices attached\n"
+               "%s\tdevice\n" % PINNED_SERIAL).encode("ascii")
+
+
+def _png_bytes(width=1024, height=768):
+    image = np.zeros((height, width, 3), np.uint8)
+    image[10:20, 10:20] = 255
+    ok, encoded = cv2.imencode(".png", image)
+    assert ok
+    return encoded.tobytes()
+
+
+PNG = _png_bytes()
+
+
+def _proc(stdout=b"", returncode=0, stderr=b""):
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class FakeAdb:
+    """Stands in for subprocess.run; records argv and serves canned output."""
+
+    def __init__(self, devices_out=DEVICES_OUT):
+        self.calls = []
+        self.devices_out = devices_out
+
+    def __call__(self, argv, **kwargs):
+        argv = list(argv)
+        self.calls.append(argv)
+        if argv[0] != ADB_PATH:
+            raise AssertionError("wrong adb executable: %r" % (argv,))
+        args = argv[1:]
+        if args == ["connect", PINNED_SERIAL]:
+            return _proc(stdout=b"connected to %s\n" % PINNED_SERIAL.encode())
+        if args == ["devices"]:
+            return _proc(stdout=self.devices_out)
+        if args == ["-s", PINNED_SERIAL, "exec-out", "screencap", "-p"]:
+            return _proc(stdout=PNG)
+        if args[:5] == ["-s", PINNED_SERIAL, "shell", "input", "tap"]:
+            return _proc()
+        raise AssertionError("unexpected adb command: %r" % (argv,))
+
+    def tap_calls(self):
+        return [call for call in self.calls if "tap" in call]
+
+
+def _forbidden(*args, **kwargs):
+    raise AssertionError("process spawn attempted: %r %r" % (args, kwargs))
+
+
+class _State:
+    """Minimal FrameState stand-in for detector injection."""
+
+    def __init__(self, state):
+        self.state = state
+        self.detail = "stub"
+        self.np_available = [False, False, False]
+        self.np_gauge_means = [0.0, 0.0, 0.0]
+
+    def scores_json(self):
+        return {
+            "attack": {"score": 0.0, "x": 0, "y": 0},
+            "cards": [],
+            "np_gauge_means": [0.0, 0.0, 0.0],
+            "np_available": [False, False, False],
+        }
+
+
+class StubDetector:
+    def __init__(self, state):
+        self.state = state
+
+    def detect(self, image, np_charge_threshold=55.0):
+        return self.state
+
+
+def _write_config(tmp, **overrides):
+    document = {"config_version": 1, "mode": "fixed-slot"}
+    document.update(overrides)
+    path = os.path.join(tmp, "config.json")
+    with open(path, "w", encoding="ascii") as handle:
+        json.dump(document, handle)
+    return path
+
+
+def _run_live(config_path, extra=()):
+    out_dir = os.path.join(os.path.dirname(config_path), "out")
+    argv = ["live", "--config", config_path, "--frames-out", out_dir,
+            "--i-understand-live"] + list(extra)
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        code = cli.main(argv)
+    return code, out_dir, stdout.getvalue(), stderr.getvalue()
+
+
+def _read_audit(out_dir):
+    with open(os.path.join(out_dir, "audit.jsonl"), "r", encoding="ascii") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+class AdbDeviceGateTests(unittest.TestCase):
+    """connect() = adb connect + exactly-one-pinned-device verification."""
+
+    def _transport(self):
+        return AdbTransport(CONSENT)
+
+    def test_connect_sends_connect_then_devices(self):
+        fake = FakeAdb()
+        with mock.patch.object(subprocess, "run", fake):
+            self._transport().connect()
+        self.assertEqual(fake.calls, [
+            [ADB_PATH, "connect", PINNED_SERIAL],
+            [ADB_PATH, "devices"],
+        ])
+
+    def test_connect_fails_closed_when_serial_missing(self):
+        fake = FakeAdb(devices_out=b"List of devices attached\n")
+        with mock.patch.object(subprocess, "run", fake):
+            with self.assertRaises(TransportError):
+                self._transport().connect()
+
+    def test_connect_fails_closed_on_wrong_serial(self):
+        fake = FakeAdb(devices_out=b"List of devices attached\n127.0.0.1:5554\tdevice\n")
+        with mock.patch.object(subprocess, "run", fake):
+            with self.assertRaises(TransportError):
+                self._transport().connect()
+
+    def test_connect_fails_closed_on_multiple_devices(self):
+        fake = FakeAdb(devices_out=(
+            b"List of devices attached\n"
+            b"127.0.0.1:5556\tdevice\n"
+            b"emulator-5554\tdevice\n"))
+        with mock.patch.object(subprocess, "run", fake):
+            with self.assertRaises(TransportError):
+                self._transport().connect()
+
+    def test_connect_fails_closed_when_device_offline(self):
+        fake = FakeAdb(devices_out=(
+            b"List of devices attached\n127.0.0.1:5556\toffline\n"))
+        with mock.patch.object(subprocess, "run", fake):
+            with self.assertRaises(TransportError):
+                self._transport().connect()
+
+    def test_screencap_and_tap_argv(self):
+        fake = FakeAdb()
+        transport = self._transport()
+        with mock.patch.object(subprocess, "run", fake):
+            frame = transport.screencap()
+            transport.tap(130, 520)
+        self.assertEqual(fake.calls, [
+            [ADB_PATH, "-s", PINNED_SERIAL, "exec-out", "screencap", "-p"],
+            [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "130", "520"],
+        ])
+        self.assertEqual(frame.raw, PNG)
+        self.assertEqual(frame.sha256, hashlib.sha256(PNG).hexdigest())
+
+
+class LiveRefusalTests(unittest.TestCase):
+    """Fail-closed gates: no adb may run when a gate is closed."""
+
+    def test_refuses_without_consent_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT)
+            with mock.patch.object(subprocess, "run", _forbidden):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    code = cli.main(["live", "--config", path])
+            self.assertEqual(code, 2)
+            self.assertIn("--i-understand-live", stderr.getvalue())
+
+    def test_refuses_without_config_consent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp)
+            with mock.patch.object(subprocess, "run", _forbidden):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 2)
+            self.assertIn("consent.live_taps", stderr)
+            self.assertFalse(os.path.exists(os.path.join(out_dir, "audit.jsonl")))
+
+    def test_refuses_np_aware_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(
+                tmp, mode="np-aware", consent=CONSENT,
+                np={"enabled": True, "card_coord": [130, 520]})
+            with mock.patch.object(subprocess, "run", _forbidden):
+                code, _, _, stderr = _run_live(path)
+            self.assertEqual(code, 2)
+            self.assertIn("calibrated", stderr)
+
+    def test_refuses_np_enabled_in_fixed_slot_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(
+                tmp, consent=CONSENT,
+                np={"enabled": True, "card_coord": [130, 520]})
+            with mock.patch.object(subprocess, "run", _forbidden):
+                code, _, _, stderr = _run_live(path)
+            self.assertEqual(code, 2)
+            self.assertIn("calibrated", stderr)
+
+    def test_refuses_max_steps_below_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT)
+            with mock.patch.object(subprocess, "run", _forbidden):
+                code, _, _, stderr = _run_live(path, ["--max-steps", "0"])
+            self.assertEqual(code, 2)
+            self.assertIn("--max-steps", stderr)
+
+
+class LiveRunTests(unittest.TestCase):
+    """One-step live runs against a fully mocked adb and detector."""
+
+    def test_one_step_taps_audits_and_saves_frame(self):
+        fake = FakeAdb()
+        state = _State("CARD_SELECTION")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT,
+                                 tap_delay_ms=150, render_wait_ms=250)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
+                code, out_dir, stdout, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.calls, [
+                [ADB_PATH, "connect", PINNED_SERIAL],
+                [ADB_PATH, "devices"],
+                [ADB_PATH, "-s", PINNED_SERIAL, "exec-out", "screencap", "-p"],
+                [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "130", "520"],
+                [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "320", "520"],
+                [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "510", "520"],
+                [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "915", "590"],
+            ])
+            self.assertEqual([call.args[0] for call in sleep_mock.call_args_list],
+                             [0.15, 0.15, 0.15, 0.15, 0.25])
+
+            records = _read_audit(out_dir)
+            self.assertEqual(len(records), 1)
+            record = records[0]
+            self.assertEqual(record["seq"], 1)
+            self.assertEqual(record["event"], "decision")
+            self.assertEqual(record["mode"], "fixed-slot")
+            self.assertFalse(record["dry_run"])
+            self.assertTrue(record["live"])
+            self.assertTrue(record["ts_utc"].endswith("Z"))
+            self.assertEqual(record["frame"]["sha256"],
+                             hashlib.sha256(PNG).hexdigest())
+            self.assertEqual(record["frame"]["width"], 1024)
+            self.assertEqual(record["frame"]["height"], 768)
+            self.assertEqual(record["state"], "CARD_SELECTION")
+            self.assertIn("scores", record)
+            self.assertEqual(record["action"]["type"], "tap_sequence")
+            self.assertEqual(record["action"]["taps"],
+                             [[130, 520], [320, 520], [510, 520], [915, 590]])
+            self.assertFalse(record["action"]["park"])
+            self.assertEqual(record["device"], PINNED_SERIAL)
+            self.assertEqual(record["render_wait_ms"], 250)
+            self.assertEqual(record["tap_delay_ms"], 150)
+
+            saved = sorted(os.listdir(out_dir))
+            self.assertEqual(len([n for n in saved if n.endswith(".png")]), 1)
+            png_name = [n for n in saved if n.endswith(".png")][0]
+            with open(os.path.join(out_dir, png_name), "rb") as handle:
+                self.assertEqual(handle.read(), PNG)
+
+            summary = json.loads(stdout)
+            self.assertEqual(summary["result"]["steps"], 1)
+            self.assertEqual(summary["result"]["taps"], 4)
+            self.assertFalse(summary["result"]["parked"])
+            self.assertEqual(summary["audit_lines"], 1)
+
+    def test_park_on_unknown_emits_zero_taps(self):
+        fake = FakeAdb()
+        state = _State("UNKNOWN")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)):
+                code, out_dir, stdout, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.tap_calls(), [])
+            records = _read_audit(out_dir)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["action"]["type"], "park")
+            self.assertEqual(records[0]["action"]["taps"], [])
+            self.assertTrue(records[0]["action"]["park"])
+            self.assertEqual(records[0]["frame"]["sha256"],
+                             hashlib.sha256(PNG).hexdigest())
+            summary = json.loads(stdout)
+            self.assertTrue(summary["result"]["parked"])
+            self.assertEqual(summary["result"]["park_step"], 1)
+            self.assertEqual(summary["result"]["taps"], 0)
+
+    def test_max_steps_stops_the_loop(self):
+        fake = FakeAdb()
+        state = _State("CARD_SELECTION")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT,
+                                 render_wait_ms=0, tap_delay_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)):
+                code, out_dir, _, stderr = _run_live(path, ["--max-steps", "2"])
+            self.assertEqual(code, 0, stderr)
+            screencaps = [c for c in fake.calls if "screencap" in c]
+            self.assertEqual(len(screencaps), 2)
+            self.assertEqual(len(fake.tap_calls()), 8)
+            self.assertEqual(len(_read_audit(out_dir)), 2)
+
+    def test_rogue_tap_coordinate_parks_instead_of_tapping(self):
+        fake = FakeAdb()
+        state = _State("CARD_SELECTION")
+        rogue = policy.Action("tap_sequence", ((1, 1),), "rogue")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)), \
+                    mock.patch("zerosail_driver.live.decide",
+                               return_value=rogue):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.tap_calls(), [])
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertIn("outside the configured", record["action"]["reason"])
+
+
+class NoLiveDuringDryRunOrSelftestTests(unittest.TestCase):
+    """dryrun and selftest must never reach the live command."""
+
+    def test_dryrun_does_not_execute_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = os.path.join(tmp, "blank.png")
+            cv2.imwrite(frame, np.zeros((768, 1024, 3), np.uint8))
+            config_path = _write_config(tmp)
+            out_dir = os.path.join(tmp, "dry")
+            with mock.patch.object(subprocess, "run", _forbidden), \
+                    mock.patch("zerosail_driver.cli.cmd_live",
+                               side_effect=AssertionError("live ran")) as live_mock:
+                code = cli.main(["dryrun", "--frames", frame,
+                                 "--config", config_path, "--out", out_dir])
+            self.assertEqual(code, 0)
+            live_mock.assert_not_called()
+            with open(os.path.join(out_dir, "audit.jsonl"),
+                      "r", encoding="ascii") as handle:
+                records = [json.loads(line) for line in handle if line.strip()]
+            self.assertEqual(len(records), 1)
+            self.assertTrue(records[0]["dry_run"])
+            self.assertFalse(records[0]["live"])
+
+    def test_selftest_does_not_execute_live(self):
+        fake_result = SimpleNamespace(wasSuccessful=lambda: True)
+        with mock.patch("zerosail_driver.cli.cmd_live",
+                        side_effect=AssertionError("live ran")) as live_mock, \
+                mock.patch("unittest.TextTestRunner.run",
+                           return_value=fake_result):
+            code = cli.main(["selftest"])
+        self.assertEqual(code, 0)
+        live_mock.assert_not_called()
+
+    def test_parser_never_dispatches_dryrun_or_selftest_to_live(self):
+        parser = cli.build_parser()
+        dry = parser.parse_args(["dryrun", "--frames", "x",
+                                 "--config", "y", "--out", "z"])
+        self.assertIs(dry.func, cli.cmd_dryrun)
+        selftest = parser.parse_args(["selftest"])
+        self.assertIs(selftest.func, cli.cmd_selftest)
+
+
+if __name__ == "__main__":
+    unittest.main()

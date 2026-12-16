@@ -1,0 +1,193 @@
+"""Live command session: drive the current guest over pinned adb.
+
+This module is the only orchestrator of a live run.  It is deliberately
+strict:
+
+* Consent is required twice: the explicit ``--i-understand-live`` CLI flag
+  and the config gates ``consent.live_taps=true`` plus
+  ``consent.live_serial="127.0.0.1:5556"``.  Any missing gate refuses the
+  run before adb is touched.
+* ``np-aware`` (or ``np.enabled``) is refused live: NP-charged detection is
+  not calibrated (no charged frame exists in the evidence, threshold 55 is
+  inherited from FGO-py and the uncharged gauge has read up to 54.94).
+* Every tap must be one of the configured card slots, the Attack button or
+  the NP card coordinate.  Anything else parks instead of tapping.
+* An unrecognised frame parks with the frame hash and zero taps.
+* Taps are rate limited by ``tap_delay_ms``; after a tap sequence the
+  session waits ``render_wait_ms`` for the next screen to render.
+
+Nothing here reads account files, credentials or save contents.
+"""
+
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .audit import decision_record
+from .constants import PINNED_SERIAL
+from .policy import WaveError, WaveTracker, decide, park_action
+
+
+class LiveRefused(RuntimeError):
+    """Raised when a live run is refused before adb is touched."""
+
+
+def check_live_preconditions(cfg, consent_flag):
+    """Fail closed unless every live gate is open.
+
+    Raises ``LiveRefused`` with an explanatory message.  Never touches adb.
+    """
+    if not consent_flag:
+        raise LiveRefused(
+            "the explicit --i-understand-live flag is required for a live run")
+    if not cfg["consent"]["live_taps"]:
+        raise LiveRefused(
+            "consent.live_taps is false in the config; refusing to run live")
+    if cfg["consent"]["live_serial"] != PINNED_SERIAL:
+        raise LiveRefused(
+            "consent.live_serial must be %r in the config; got %r"
+            % (PINNED_SERIAL, cfg["consent"]["live_serial"]))
+    if cfg["mode"] == "np-aware" or cfg["np"]["enabled"]:
+        raise LiveRefused(
+            "np-aware live mode is refused until NP-charged detection is "
+            "calibrated: no charged frame exists in the evidence and "
+            "np.charge_threshold %.1f is uncalibrated (an uncharged gauge has "
+            "read up to 54.94). Only fixed-slot may run live."
+            % float(cfg["np"]["charge_threshold"]))
+
+
+def allowed_tap_points(cfg):
+    """The only coordinates a live run may ever tap."""
+    points = {tuple(point) for point in cfg["cards"]["slot_coords"]}
+    points.add(tuple(cfg["cards"]["attack_coord"]))
+    if cfg["np"]["card_coord"] is not None:
+        points.add(tuple(cfg["np"]["card_coord"]))
+    return points
+
+
+@dataclass
+class LiveResult:
+    steps: int = 0
+    taps: int = 0
+    parked: bool = False
+    park_step: int = None
+    park_frame: str = None
+    park_frame_sha256: str = None
+    park_reason: str = None
+    completed: bool = False
+    states: dict = field(default_factory=dict)
+
+    def to_json(self):
+        return {
+            "steps": self.steps,
+            "taps": self.taps,
+            "parked": self.parked,
+            "park_step": self.park_step,
+            "park_frame": self.park_frame,
+            "park_frame_sha256": self.park_frame_sha256,
+            "park_reason": self.park_reason,
+            "completed": self.completed,
+            "states": dict(sorted(self.states.items())),
+        }
+
+
+class LiveSession:
+    """Capture, detect, decide, tap, wait, audit - with hard stop rails."""
+
+    def __init__(self, config, transport, detector, audit_log,
+                 frames_out=None, max_steps=1, sleep=None):
+        if max_steps is not None and max_steps < 1:
+            raise ValueError("max_steps must be >= 1")
+        self.config = config
+        self.transport = transport
+        self.detector = detector
+        self.audit = audit_log
+        self.frames_out = Path(frames_out) if frames_out else None
+        self.max_steps = max_steps
+        self._sleep = sleep if sleep is not None else time.sleep
+        self.waves = WaveTracker(config["wave"])
+        self.allowed = allowed_tap_points(config)
+
+    def run(self):
+        result = LiveResult()
+        self.transport.connect()
+        if self.frames_out is not None:
+            self.frames_out.mkdir(parents=True, exist_ok=True)
+        seq = 0
+        turn = 1
+        while self.max_steps is None or seq < self.max_steps:
+            frame = self.transport.screencap()
+            seq += 1
+            state = self.detector.detect(
+                frame.image,
+                np_charge_threshold=self.config["np"]["charge_threshold"])
+            result.states[state.state] = result.states.get(state.state, 0) + 1
+
+            wave = None
+            try:
+                wave = self.waves.current(frame.source)
+            except WaveError as exc:
+                action = park_action(str(exc))
+            else:
+                action = decide(state, self.config, wave)
+
+            if not action.park:
+                rogue = [tap for tap in action.taps if tap not in self.allowed]
+                if rogue:
+                    action = park_action(
+                        "refusing taps outside the configured card/attack "
+                        "coordinates: %r" % (rogue,))
+
+            for x, y in action.taps:
+                self.transport.tap(x, y)
+                if self.config["tap_delay_ms"]:
+                    self._sleep(self.config["tap_delay_ms"] / 1000.0)
+
+            self.audit.write(decision_record(
+                seq=seq, mode=self.config["mode"],
+                dry_run=self.transport.is_dry_run,
+                frame=frame, state=state, action=action, wave=wave,
+                turn=turn,
+                extra={
+                    "device": self.transport.serial,
+                    "render_wait_ms": self.config["render_wait_ms"],
+                    "tap_delay_ms": self.config["tap_delay_ms"],
+                }))
+
+            if self.frames_out is not None:
+                self._save_frame(frame, seq)
+
+            result.steps = seq
+            result.taps += len(action.taps)
+            if action.park:
+                result.parked = True
+                result.park_step = seq
+                result.park_frame = frame.source
+                result.park_frame_sha256 = frame.sha256
+                result.park_reason = action.reason
+                break
+            if action.taps:
+                self.waves.note_attack()
+                turn += 1
+                if self.config["render_wait_ms"]:
+                    self._sleep(self.config["render_wait_ms"] / 1000.0)
+            else:
+                result.completed = True
+                break
+        return result
+
+    def _save_frame(self, frame, seq):
+        name = "%04d_%s.png" % (seq, frame.sha256[:12])
+        path = self.frames_out / name
+        if frame.raw is not None:
+            data = frame.raw
+        else:
+            import cv2
+            ok, encoded = cv2.imencode(".png", frame.image)
+            if not ok:
+                raise RuntimeError("cannot encode frame %d for saving" % seq)
+            data = encoded.tobytes()
+        with open(path, "wb") as handle:
+            handle.write(data)
+        return path

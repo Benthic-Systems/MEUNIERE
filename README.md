@@ -13,10 +13,11 @@ host-side detection (OpenCV template matching over adb screenshots).
 
 - No live testing has been performed. The driver has never been run
   against a guest, an emulator or a device.
-- The driver is not validated against a guest. Its transport layer is an
-  interface only; the CLI has no live command.
+- The driver is not validated against a guest. A `live` command now exists,
+  but its live behaviour is UNTESTED against a guest until a prep VM
+  session validates it; the offline suite mocks adb.
 - The next step is piggyback validation in a prep VM session, never
-  inside a measured window.
+  inside a measured window (see the live hard rule below).
 - The offline acceptance numbers come from recorded 1024x768 frames
   (see `evidence/`). They say the detector and policy behave on those
   frames; they say nothing about a live battle.
@@ -53,12 +54,10 @@ Versions used: Python 3.14.8, opencv-python-headless 5.1.0.95 (OpenCV
 
 ## Usage
 
-All commands are offline. Run them from the repo root with the venv
-python.
-
 ```
 python -m zerosail_driver.cli config-validate --config config/example-fixed-slot.json
 python -m zerosail_driver.cli dryrun --frames <dir-of-pngs-or-selection.tsv> --config config/example-fixed-slot.json --out <dir>
+python -m zerosail_driver.cli live --config <json> --i-understand-live [--frames-out <dir>] [--max-steps <n>]
 python -m zerosail_driver.cli selftest
 python tools/run_selftest.py            # acceptance harness, writes evidence/
 ```
@@ -68,6 +67,43 @@ of PNGs, a TSV with an `abs_path` column, or a path list), replays them
 through the detector and policy, records taps in memory and writes one
 JSONL audit line per frame plus annotated decision screenshots. It never
 spawns adb.
+
+`live` is the only command that spawns adb, and it is UNVALIDATED against a
+guest. It drives the current guest over the pinned adb binary
+(`E:\digitalis\part2\sdk\platform-tools\adb.exe`) and the pinned serial
+`127.0.0.1:5556`: explicit `adb connect`, then `adb devices` must list
+exactly that serial in state `device`, then each step captures a frame with
+`exec-out screencap -p`, detects, decides, taps with `shell input tap x y`,
+waits `render_wait_ms` for the next screen and audits. Taps are limited to
+the configured card slots, the Attack button and the NP card coordinate;
+anything unrecognised parks with zero taps.
+
+Live consent requirements (all of them, or the command refuses before adb
+is touched):
+
+1. the explicit `--i-understand-live` flag;
+2. `consent.live_taps=true` in the config;
+3. `consent.live_serial="127.0.0.1:5556"` in the config.
+
+`np-aware` configs (or any config with `np.enabled=true`) are refused live
+until NP-charged detection is calibrated: no charged frame exists in the
+evidence and `np.charge_threshold` 55.0 is uncalibrated (an uncharged gauge
+has read up to 54.94). Only `fixed-slot` may run live.
+
+HARD RULE: NEVER run `live` inside a measured capture window. The D-2
+combined-instrument validation (direct tracefs + the 240 ms SurfaceFlinger
+sampler with an explicit clock mapping) comes first, and driver validation
+piggybacks on an already-required prep VM session with the sole VM operator.
+The driver is a tap source and a screen capturer: it must never share a
+window with a measurement.
+
+`--frames-out` saves every captured frame byte-exactly plus `audit.jsonl`.
+Without it the audit goes to `live-<UTC>/audit.jsonl` in the current
+directory and frames are not saved. `--max-steps` defaults to 1 (one
+captured/decision frame), which is the safest default for an unvalidated
+driver. Exit codes: 0 = clean stop (max steps, policy completion or PARK),
+1 = transport/detection error during the run, 2 = refused before driving or
+bad arguments.
 
 ## Config
 
@@ -94,6 +130,7 @@ are rejected. Coordinates are in 1024x768 screenshot/guest space.
 | `consent.live_serial` | must equal the pinned serial `127.0.0.1:5556` |
 | `park_on_unknown` | must be true; unrecognised screens park |
 | `tap_delay_ms` | delay between taps on a live transport |
+| `render_wait_ms` | live only: settle time after a tap sequence before the next screencap (default 800) |
 | `templates_dir` | optional template directory override |
 
 `fixed-slot` taps three fixed card points then Attack. `np-aware` does
@@ -130,8 +167,9 @@ refuses to guess whether an attack was already issued.
 
 One JSONL record per processed frame: host UTC timestamp, frame path and
 SHA-256, detected state, per-template match scores, wave, turn, chosen
-action, tap coordinates, and `dry_run` / `live` markers. The driver never
-reads, logs or hashes credentials or account data.
+action, tap coordinates, and `dry_run` / `live` markers. Live records add
+`device`, `render_wait_ms` and `tap_delay_ms`. The driver never reads,
+logs or hashes credentials or account data.
 
 ## Templates and provenance
 
