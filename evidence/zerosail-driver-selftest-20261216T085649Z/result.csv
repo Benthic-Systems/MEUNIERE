@@ -1,0 +1,10 @@
+check_id,name,status,value,detail
+AC1,config parser unit tests,PASS,"5 config tests, 5 passed","all tests: {""PASS"": 28}"
+AC2-attack,attack button in attack-visible frames,PASS,"26/26 under 0.05 (max 0.000006, median 0.000006)",threshold compare=0.05
+AC2-color,card colour argmin at labelled positions,PASS,"65/65 correct (best max 0.024508, min margin 0.201740)",select=0.20; per-template in summary.json
+EXTRA-weak,weak overlay on visually labelled frames,INFO,"55/55 under 0.20 (max 0.066072, median 0.022683)",descriptive only; not an acceptance gate
+EXTRA-np,NP charge gauge brightness on card frames,INFO,max mean 54.94 over 39 readings; threshold 55,no NP-charged frame exists in the evidence; NP detection is unit-tested synthetically only
+EXTRA-inputs,input frame integrity,PASS,39/39 hashes match selection.tsv,read-only replay; frames unmodified
+AC3,coordinate round trip incl. 4:3 letterbox,PASS,12/12 mappings exact,"points: attack (915,590), card slots (130,520) (320,520) (510,520); guest<->screen, screen<->game, game<->screen"
+AC4,park_on_unknown,PASS,"unknown scenario: PARK at seq 1 with frame hash, 0 taps",park record carries the frame SHA-256 and an empty tap list
+AC5,dry run: complete JSONL and zero process spawns,PASS,"6 scenarios, 19 JSONL lines, 0 process spawns",subprocess.run/Popen/call and os.system patched to raise; AdbTransport construction patched to raise

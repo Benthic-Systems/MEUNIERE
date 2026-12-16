@@ -1,0 +1,23 @@
+{
+  "config_version": 1,
+  "mode": "fixed-slot",
+  "screen": {"width": 1024, "height": 768},
+  "thresholds": {"compare": 0.05, "select": 0.2},
+  "cards": {
+    "slot_coords": [[130, 520], [320, 520], [510, 520]],
+    "order": [0, 1, 2],
+    "attack_coord": [915, 590]
+  },
+  "wave": {"source": "static", "value": 1, "pattern": "wave(?P<wave>\\d+)"},
+  "np": {
+    "enabled": false,
+    "servant_slot": 0,
+    "wave": 1,
+    "card_coord": null,
+    "charge_threshold": 55.0
+  },
+  "consent": {"live_taps": false, "live_serial": null},
+  "park_on_unknown": true,
+  "tap_delay_ms": 0,
+  "templates_dir": null
+}

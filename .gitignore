@@ -1,0 +1,23 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+
+# Local virtual environments are never committed.  The driver venv lives at
+# C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv (outside
+# this repo); these patterns cover it by name and any in-tree venv.
+zerosail-driver-venv/
+.venv/
+venv/
+
+# Scratch and temporary artifacts
+scratch/
+tmp/
+*.tmp
+*.log.tmp
+
+# Account data and credentials must never be committed (names/sizes only
+# elsewhere; contents are never read, printed or stored by this driver).
+fgo-account-staging/
+authsave*
+adbkey*
+*.pk8

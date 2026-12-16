@@ -1,0 +1,12 @@
+generated=20261216T085649Z
+python=3.14.8 | packaged by Anaconda, Inc. | (main, Oct  1 2026, 20:25:10) [MSC v.1942 64 bit (AMD64)]
+executable=C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv\Scripts\python.exe
+opencv=5.1.0
+numpy=2.5.5
+platform=Windows-11-10.0.26300-SP0
+sys_platform=win32
+templates=E:\MEUNIERE\templates
+templates_provenance_sha256=4b5cd734ab757e406e62c777d72783ce2e9a5727e61764042c9a2cc728ed5143
+labelled_selection=E:\digitalis\part2\evidence\zerosail-rate-isolation\fgo-py-template-test-20261216T075415Z\selection.tsv
+labelled_selection_sha256=433c13e90fbd405e04e1d37da1a5a930fce688c445bf329a13075b46c7baa7e1
+driver_source=E:\MEUNIERE

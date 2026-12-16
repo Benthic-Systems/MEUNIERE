@@ -1,0 +1,163 @@
+# MEUNIERE
+
+MEUNIERE - host-side FGO battle driver for ZEROSAIL frame-time research.
+
+The name MEUNIERE was chosen by the user. It is not an acronym and this
+project does not expand it.
+
+A small, deliberately non-adaptive driver that combines an FGA-style
+authored policy (a text config that says what to tap) with FGO-py-style
+host-side detection (OpenCV template matching over adb screenshots).
+
+## Status and honest limits
+
+- No live testing has been performed. The driver has never been run
+  against a guest, an emulator or a device.
+- The driver is not validated against a guest. Its transport layer is an
+  interface only; the CLI has no live command.
+- The next step is piggyback validation in a prep VM session, never
+  inside a measured window.
+- The offline acceptance numbers come from recorded 1024x768 frames
+  (see `evidence/`). They say the detector and policy behave on those
+  frames; they say nothing about a live battle.
+- What the driver deliberately cannot do: read enemy HP, read turn
+  counters, recognise servants, fire skills, tap the Mystic Code, pick a
+  support, use Command Spells, or score crits and brave chains. Anything
+  it does not recognise is parked, never guessed.
+
+## Layout
+
+```
+config/            JSON schema (documentation) and example configs
+docs/              build report
+evidence/          selftest evidence (JSONL logs, CSV results, manifest)
+templates/         own templates cropped from ZEROSAIL screenshots
+  PROVENANCE.tsv   source screenshot, crop rect, size and hash per template
+tests/             unit and offline-replay tests
+tools/             template builder and acceptance harness
+zerosail_driver/   the package
+```
+
+## Install
+
+Host Python is 3.14.8. Create a dedicated venv and install the two
+dependencies (never into the base environment):
+
+```
+C:\Users\alyss\miniconda3\python.exe -m venv C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv
+C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv\Scripts\python.exe -m pip install opencv-python-headless numpy
+```
+
+Versions used: Python 3.14.8, opencv-python-headless 5.1.0.95 (OpenCV
+5.1.0), NumPy 2.5.5. No other dependency is required.
+
+## Usage
+
+All commands are offline. Run them from the repo root with the venv
+python.
+
+```
+python -m zerosail_driver.cli config-validate --config config/example-fixed-slot.json
+python -m zerosail_driver.cli dryrun --frames <dir-of-pngs-or-selection.tsv> --config config/example-fixed-slot.json --out <dir>
+python -m zerosail_driver.cli selftest
+python tools/run_selftest.py            # acceptance harness, writes evidence/
+```
+
+`dryrun` consumes recorded frames in order (a single image, a directory
+of PNGs, a TSV with an `abs_path` column, or a path list), replays them
+through the detector and policy, records taps in memory and writes one
+JSONL audit line per frame plus annotated decision screenshots. It never
+spawns adb.
+
+## Config
+
+The config is a JSON document; `config/schema.json` documents it and
+`zerosail_driver/config.py` is the authoritative validator. Unknown keys
+are rejected. Coordinates are in 1024x768 screenshot/guest space.
+
+| key | meaning |
+|---|---|
+| `config_version` | must be 1 |
+| `mode` | `fixed-slot` or `np-aware` |
+| `thresholds.compare` | presence threshold for one template (default 0.05, FGO-py's published default) |
+| `thresholds.select` | argmin threshold over several templates (default 0.20) |
+| `cards.slot_coords` | three card tap points, default (130,520) (320,520) (510,520) |
+| `cards.order` | tap order as a permutation of the three slots |
+| `cards.attack_coord` | attack tap point, default (915,590) |
+| `wave.source` | `static`, `filename` (regex named group `wave`) or `increment_after_attack` |
+| `np.enabled` | arm the NP policy |
+| `np.servant_slot` | which servant (0..2) must read as NP-charged |
+| `np.wave` | wave at which the NP may fire |
+| `np.card_coord` | where the NP card will be tapped (required when enabled) |
+| `np.charge_threshold` | charge gauge mean brightness treated as charged (default 55.0) |
+| `consent.live_taps` | must be true before AdbTransport will even construct |
+| `consent.live_serial` | must equal the pinned serial `127.0.0.1:5556` |
+| `park_on_unknown` | must be true; unrecognised screens park |
+| `tap_delay_ms` | delay between taps on a live transport |
+| `templates_dir` | optional template directory override |
+
+`fixed-slot` taps three fixed card points then Attack. `np-aware` does
+the same but, when the configured wave is reached and the configured
+servant's charge gauge reads as charged, taps the NP card first and only
+two face cards after it. Both modes are non-adaptive by default: no
+skills, no Mystic Code, no support selection, no Command Spell.
+
+Warning: the NP charge threshold is inherited from FGO-py's published
+method and has never been calibrated on a guest. On the recorded card
+frames the uncharged gauge reads up to 54.94, dangerously close to 55.
+Do not enable `np-aware` on a live guest before calibrating.
+
+## Detection
+
+Templates are matched with `cv2.matchTemplate` and `TM_SQDIFF_NORMED`,
+optionally with an alpha mask, exactly the FGO-py matching method. Our
+templates are cropped natively at 1024x768 from ZEROSAIL evidence
+screenshots, so no crop+upscale step is applied; the prior offline test
+showed upscaling is unnecessary when native templates exist. If native
+matching had underperformed, the driver could have reused the validated
+96-px-border crop + 1.25x upscale pipeline instead; it did not need to.
+
+Detected: card-selection screen, the five face-card colours, weak and
+resist overlays, NP charge gauges and the Attack button. Not detected:
+anything requiring OCR, servant faces, enemy HP or chain logic.
+
+States: `CARD_SELECTION` (all five card colours recognised),
+`ATTACK_READY` (Attack button recognised, no card colours), `UNKNOWN`
+(anything else). `ATTACK_READY` and `UNKNOWN` both park: the driver
+refuses to guess whether an attack was already issued.
+
+## Audit log
+
+One JSONL record per processed frame: host UTC timestamp, frame path and
+SHA-256, detected state, per-template match scores, wave, turn, chosen
+action, tap coordinates, and `dry_run` / `live` markers. The driver never
+reads, logs or hashes credentials or account data.
+
+## Templates and provenance
+
+Six own templates: attack, arts, quick, buster, weak, resist. Each is a
+native 1024x768 crop from a ZEROSAIL evidence screenshot; the source
+screenshot path, its hash, the crop rect, the size and the template hash
+are recorded in `templates/PROVENANCE.tsv`, and the report in `docs/`
+repeats the table. Rebuild with `python tools/build_templates.py`.
+
+## Licensing
+
+The driver is an independent reimplementation of a published method
+(template matching with an alpha mask, thresholds 0.05/0.2, and the
+crop geometry needed to find each UI element). No FGO-py code and no
+FGO-py template asset is vendored here: all templates are our own crops
+of our own screenshots. FGO-py is licensed AGPL-3.0; it was read as a
+method reference only. The driver has no license file yet - the licensing
+choice for this repository is the owner's decision.
+
+## Next step conditions
+
+1. The D-2 combined-instrument validation (direct tracefs + 240 ms
+   SurfaceFlinger sampler with an explicit clock mapping) comes first.
+2. Driver validation happens in a prep VM session by piggybacking on an
+   already-required launch, never inside a measured capture window.
+3. No capture is authorised by this repository's results.
+
+Gauge, restated only and unchanged by this work: confidence 10% (6-25),
+score 45/100, canonical anim p90 [P1] 60.2 ms, target <=33.3 ms.

@@ -1,0 +1,190 @@
+"""Transport layer: the only place that may spawn a process.
+
+Two implementations exist:
+
+* ``AdbTransport`` wraps the pinned adb binary for the ZEROSAIL guest.
+  It is never constructed by the CLI in this version and refuses to run
+  unless the config consent gates are open.
+* ``DryRunTransport`` replays recorded frames from disk and records taps
+  in memory.  It spawns nothing.
+
+Nothing in this module reads account files or credentials.
+"""
+
+import abc
+import hashlib
+import os
+
+import cv2
+import numpy as np
+
+from .constants import ADB_PATH, PINNED_SERIAL
+
+
+class TransportError(RuntimeError):
+    """Raised on transport failures."""
+
+
+class FramesExhausted(TransportError):
+    """Raised by DryRunTransport when the recorded frame list is used up."""
+
+
+class TransportRefused(TransportError):
+    """Raised when consent gates are closed."""
+
+
+class Frame:
+    """One captured frame plus its provenance."""
+
+    __slots__ = ("image", "source", "sha256")
+
+    def __init__(self, image, source, sha256):
+        self.image = image
+        self.source = source
+        self.sha256 = sha256
+
+    def __repr__(self):
+        return "Frame(source=%r, sha256=%r, shape=%r)" % (
+            self.source, self.sha256, getattr(self.image, "shape", None))
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Transport(abc.ABC):
+    """Interface used by the driver.  Never executes adb in dry runs."""
+
+    is_dry_run = True
+
+    @abc.abstractmethod
+    def connect(self):
+        """Prepare the transport (adb connect, or a no-op for replay)."""
+
+    @abc.abstractmethod
+    def screencap(self):
+        """Return the next Frame."""
+
+    @abc.abstractmethod
+    def tap(self, x, y):
+        """Record or perform one tap."""
+
+    @abc.abstractmethod
+    def pull(self, remote, local, expected_sha256=None):
+        """Copy remote bytes to local byte-exactly and return the hash."""
+
+    @property
+    def recorded_taps(self):
+        return []
+
+
+class DryRunTransport(Transport):
+    """Replay recorded frames; record taps; never spawn a process."""
+
+    is_dry_run = True
+
+    def __init__(self, frame_paths):
+        self._frames = [str(p) for p in frame_paths]
+        self._index = 0
+        self._taps = []
+        self._pulls = []
+        self.connected = False
+
+    def connect(self):
+        self.connected = True
+
+    def screencap(self):
+        if self._index >= len(self._frames):
+            raise FramesExhausted("no recorded frames left")
+        path = self._frames[self._index]
+        self._index += 1
+        with open(path, "rb") as handle:
+            data = handle.read()
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise TransportError("cannot decode recorded frame %r" % path)
+        return Frame(image, path, sha256_bytes(data))
+
+    def tap(self, x, y):
+        self._taps.append((int(x), int(y)))
+
+    def pull(self, remote, local, expected_sha256=None):
+        # Replay stand-in: the "remote" bytes are read from the local
+        # recorded copy, then written byte-exactly to the destination.
+        with open(remote, "rb") as handle:
+            data = handle.read()
+        actual = sha256_bytes(data)
+        if expected_sha256 is not None and actual != expected_sha256:
+            raise TransportError("pull hash mismatch for %r: %s != %s"
+                                 % (remote, actual, expected_sha256))
+        directory = os.path.dirname(os.path.abspath(local))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(local, "wb") as handle:
+            handle.write(data)
+        self._pulls.append((remote, local, actual))
+        return actual
+
+    @property
+    def recorded_taps(self):
+        return list(self._taps)
+
+    @property
+    def recorded_pulls(self):
+        return list(self._pulls)
+
+
+class AdbTransport(Transport):
+    """Pinned adb wrapper for the ZEROSAIL guest.
+
+    This is the only class in the package that may spawn a process, and
+    only after the config consent gates are open.  The CLI in this
+    version does not construct it.
+    """
+
+    is_dry_run = False
+
+    def __init__(self, consent, adb_path=ADB_PATH, serial=PINNED_SERIAL):
+        if not consent.get("live_taps"):
+            raise TransportRefused("consent.live_taps is false; refusing to use adb")
+        if consent.get("live_serial") != serial:
+            raise TransportRefused("consent.live_serial must be %r" % serial)
+        self.adb_path = adb_path
+        self.serial = serial
+
+    def _run(self, args):
+        # Local import: only the live transport may ever spawn a process.
+        import subprocess
+        proc = subprocess.run([self.adb_path] + list(args),
+                              capture_output=True, check=False)
+        if proc.returncode != 0:
+            raise TransportError("adb %s failed (%d): %s" % (
+                " ".join(args), proc.returncode,
+                proc.stderr.decode("utf-8", "replace").strip()))
+        return proc.stdout
+
+    def connect(self):
+        self._run(["connect", self.serial])
+
+    def screencap(self):
+        png = self._run(["-s", self.serial, "exec-out", "screencap", "-p"])
+        image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise TransportError("cannot decode screencap from adb")
+        return Frame(image, "adb://%s/screencap" % self.serial, sha256_bytes(png))
+
+    def tap(self, x, y):
+        self._run(["-s", self.serial, "shell", "input", "tap", str(int(x)), str(int(y))])
+
+    def pull(self, remote, local, expected_sha256=None):
+        data = self._run(["-s", self.serial, "exec-out", "cat", remote])
+        actual = sha256_bytes(data)
+        if expected_sha256 is not None and actual != expected_sha256:
+            raise TransportError("pull hash mismatch for %r: %s != %s"
+                                 % (remote, actual, expected_sha256))
+        directory = os.path.dirname(os.path.abspath(local))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(local, "wb") as handle:
+            handle.write(data)
+        return actual

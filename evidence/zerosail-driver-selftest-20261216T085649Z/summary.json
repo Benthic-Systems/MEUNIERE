@@ -1,0 +1,210 @@
+{
+  "claims": "No performance, FPS, stable-30, gauge, A-vs-B, promotion or counted-verdict claim. Static offline selftest only.",
+  "coords": {
+    "exact": 12,
+    "total": 12
+  },
+  "dryrun": [
+    {
+      "expect_lines": 13,
+      "expect_park": false,
+      "expect_taps": 52,
+      "frames": 13,
+      "lines": 13,
+      "name": "cards-fixed",
+      "ok": true,
+      "park_reason": null,
+      "park_seq": null,
+      "parked": false,
+      "screenshots": 13,
+      "spawns": 0,
+      "taps": 52
+    },
+    {
+      "expect_lines": 1,
+      "expect_park": true,
+      "expect_taps": 0,
+      "frames": 2,
+      "lines": 1,
+      "name": "attack-ready",
+      "ok": true,
+      "park_reason": "attack button visible but no selectable card colours; refusing to guess whether the attack was already issued",
+      "park_seq": 1,
+      "parked": true,
+      "screenshots": 1,
+      "spawns": 0,
+      "taps": 0
+    },
+    {
+      "expect_lines": 1,
+      "expect_park": true,
+      "expect_taps": 0,
+      "frames": 1,
+      "lines": 1,
+      "name": "unknown",
+      "ok": true,
+      "park_reason": "unrecognised screen: attack=1.000000 present=false colors=0/5",
+      "park_seq": 1,
+      "parked": true,
+      "screenshots": 1,
+      "spawns": 0,
+      "taps": 0
+    },
+    {
+      "expect_lines": 2,
+      "expect_park": true,
+      "expect_taps": 4,
+      "frames": 2,
+      "lines": 2,
+      "name": "mixed",
+      "ok": true,
+      "park_reason": "unrecognised screen: attack=1.000000 present=false colors=0/5",
+      "park_seq": 2,
+      "parked": true,
+      "screenshots": 2,
+      "spawns": 0,
+      "taps": 4
+    },
+    {
+      "expect_lines": 1,
+      "expect_park": true,
+      "expect_taps": 0,
+      "frames": 1,
+      "lines": 1,
+      "name": "np-guard",
+      "ok": true,
+      "park_reason": "NP policy armed for wave 1 servant slot 0 but the charge gauge did not read as charged (means ['46.78', '47.38', '54.50'] threshold 55.0)",
+      "park_seq": 1,
+      "parked": true,
+      "screenshots": 1,
+      "spawns": 0,
+      "taps": 0
+    },
+    {
+      "expect_lines": 1,
+      "expect_park": false,
+      "expect_taps": 4,
+      "frames": 1,
+      "lines": 1,
+      "name": "np-not-armed",
+      "ok": true,
+      "park_reason": null,
+      "park_seq": null,
+      "parked": false,
+      "screenshots": 1,
+      "spawns": 0,
+      "taps": 4
+    }
+  ],
+  "gauge_unchanged": {
+    "canonical_anim_p90_p1_ms": 60.2,
+    "confidence": "10% (6-25)",
+    "score": "45/100",
+    "target_ms": 33.3
+  },
+  "generated_utc": "2026-12-16T08:57:09.134293+00:00",
+  "labelled_replay": {
+    "attack": {
+      "found_lt_0_05": 26,
+      "n": 26,
+      "stats": {
+        "max": 6e-06,
+        "median": 6e-06,
+        "min": 0.0,
+        "n": 26
+      }
+    },
+    "card_color": {
+      "best_stats": {
+        "max": 0.024508,
+        "median": 0.003059,
+        "min": 0.0,
+        "n": 65
+      },
+      "correct": 65,
+      "margin_stats": {
+        "max": 0.356951,
+        "median": 0.274868,
+        "min": 0.20174,
+        "n": 65
+      },
+      "n": 65,
+      "per_template": {
+        "Arts": {
+          "gt_score": {
+            "max": 0.005906,
+            "median": 0.000967,
+            "min": 0.0,
+            "n": 26
+          },
+          "n_gt": 26,
+          "other_score": {
+            "max": 0.382768,
+            "median": 0.351,
+            "min": 0.205357,
+            "n": 39
+          }
+        },
+        "Buster": {
+          "gt_score": {
+            "max": 0.017652,
+            "median": 0.0058955,
+            "min": 0.0,
+            "n": 22
+          },
+          "n_gt": 22,
+          "other_score": {
+            "max": 0.500432,
+            "median": 0.476385,
+            "min": 0.302351,
+            "n": 43
+          }
+        },
+        "Quick": {
+          "gt_score": {
+            "max": 0.024508,
+            "median": 0.008432,
+            "min": 0.0,
+            "n": 17
+          },
+          "n_gt": 17,
+          "other_score": {
+            "max": 0.383294,
+            "median": 0.2763985,
+            "min": 0.260186,
+            "n": 48
+          }
+        }
+      }
+    },
+    "input_integrity": {
+      "match": 39,
+      "total": 39
+    },
+    "np_gauge": {
+      "n": 39,
+      "stats": {
+        "max": 54.935,
+        "median": 47.442,
+        "min": 46.592,
+        "n": 39
+      }
+    },
+    "weak": {
+      "n": 55,
+      "stats": {
+        "max": 0.066072,
+        "median": 0.022683,
+        "min": 0.0,
+        "n": 55
+      },
+      "under_0_20": 55
+    }
+  },
+  "unit_tests": {
+    "by_status": {
+      "PASS": 28
+    },
+    "records": 28
+  }
+}

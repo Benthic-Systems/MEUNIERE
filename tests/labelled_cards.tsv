@@ -1,0 +1,14 @@
+file_relpath	slot0	slot1	slot2	slot3	slot4	gt_source
+battle\battle001-attack.png	Arts	Arts	Quick	Buster	Buster	log_probe1_classification
+battle\battle009-attack.png	Arts	Arts	Buster	Buster	Quick	log_probe2_classification
+battle\battle017-attack.png	Arts	Quick	Buster	Buster	Arts	log_probe3_classification
+counted\boot01-A\setup\15_cardphase_1x.png	Arts	Quick	Arts	Buster	Arts	visual_label
+counted\boot02-B-rep1\setup\15_cardphase_1x.png	Arts	Buster	Quick	Quick	Buster	visual_label
+counted\boot03-B\setup\15_cardphase_1x.png	Buster	Quick	Arts	Arts	Quick	visual_label
+counted\boot04-A\setup\15_cardphase_1x.png	Buster	Buster	Arts	Quick	Quick	visual_label
+counted\boot05-B-rep1\setup\15_cardphase_1x.png	Arts	Arts	Quick	Buster	Arts	visual_label
+counted\boot06-A\setup\15_cardphase_1x.png	Arts	Arts	Buster	Quick	Buster	visual_label
+counted\boot07-A\setup\15_cardphase_1x.png	Arts	Quick	Buster	Buster	Arts	visual_label
+counted\boot08-B\setup\15_cardphase_1x.png	Quick	Arts	Arts	Buster	Buster	visual_label
+pilot-A-1024\setup\16-cardphase-1x.png	Quick	Arts	Arts	Quick	Buster	visual_label
+pilot-B-1024\setup\17-cardphase-1x.png	Arts	Quick	Buster	Buster	Arts	visual_label

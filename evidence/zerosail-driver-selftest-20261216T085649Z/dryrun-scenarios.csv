@@ -1,0 +1,7 @@
+name,frames,lines,taps,parked,park_seq,park_reason,spawns,screenshots,expect_park,expect_taps,expect_lines,ok
+cards-fixed,13,13,52,False,,,0,13,False,52,13,True
+attack-ready,2,1,0,True,1,attack button visible but no selectable card colours; refusing to guess whether the attack was already issued,0,1,True,0,1,True
+unknown,1,1,0,True,1,unrecognised screen: attack=1.000000 present=false colors=0/5,0,1,True,0,1,True
+mixed,2,2,4,True,2,unrecognised screen: attack=1.000000 present=false colors=0/5,0,2,True,4,2,True
+np-guard,1,1,0,True,1,"NP policy armed for wave 1 servant slot 0 but the charge gauge did not read as charged (means ['46.78', '47.38', '54.50'] threshold 55.0)",0,1,True,0,1,True
+np-not-armed,1,1,4,False,,,0,1,False,4,1,True

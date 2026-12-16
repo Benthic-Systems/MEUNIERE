@@ -1,0 +1,59 @@
+{
+  "cards": {
+    "attack_coord": [
+      915,
+      590
+    ],
+    "order": [
+      0,
+      1,
+      2
+    ],
+    "slot_coords": [
+      [
+        130,
+        520
+      ],
+      [
+        320,
+        520
+      ],
+      [
+        510,
+        520
+      ]
+    ]
+  },
+  "config_version": 1,
+  "consent": {
+    "live_serial": null,
+    "live_taps": false
+  },
+  "mode": "np-aware",
+  "np": {
+    "card_coord": [
+      130,
+      520
+    ],
+    "charge_threshold": 55.0,
+    "enabled": true,
+    "servant_slot": 0,
+    "wave": 1
+  },
+  "park_on_unknown": true,
+  "screen": {
+    "height": 768,
+    "width": 1024
+  },
+  "tap_delay_ms": 0,
+  "templates_dir": null,
+  "thresholds": {
+    "compare": 0.05,
+    "select": 0.2
+  },
+  "wave": {
+    "pattern": "wave(?P<wave>\\d+)",
+    "source": "static",
+    "value": 1
+  }
+}

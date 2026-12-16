@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "meuniere/config.schema.json",
+  "title": "MEUNIERE driver config",
+  "description": "All coordinates are in 1024x768 screenshot/guest space. Unknown keys are rejected by the validator. The authoritative validator is zerosail_driver/config.py; this schema is documentation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["config_version", "mode"],
+  "properties": {
+    "config_version": {"const": 1},
+    "mode": {"enum": ["fixed-slot", "np-aware"]},
+    "screen": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {"const": 1024},
+        "height": {"const": 768}
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "TM_SQDIFF_NORMED score thresholds. compare gates single-template presence (FGO-py default 0.05); select gates argmin over several templates (FGO-py default 0.2).",
+      "properties": {
+        "compare": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "select": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      }
+    },
+    "cards": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "slot_coords": {
+          "type": "array",
+          "description": "Tap coordinates of the three chosen card positions.",
+          "items": {
+            "type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2
+          },
+          "minItems": 3, "maxItems": 3
+        },
+        "order": {
+          "type": "array",
+          "description": "Permutation of [0,1,2] giving the tap order over slot_coords.",
+          "items": {"type": "integer", "enum": [0, 1, 2]},
+          "minItems": 3, "maxItems": 3
+        },
+        "attack_coord": {
+          "type": "array", "items": {"type": "integer"},
+          "minItems": 2, "maxItems": 2
+        }
+      }
+    },
+    "wave": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": ["static", "filename", "increment_after_attack"],
+          "description": "static: always value. filename: regex over the frame path. increment_after_attack: value then +1 per issued attack."
+        },
+        "value": {"type": "integer", "minimum": 1},
+        "pattern": {"type": "string", "description": "Python regex with a named group 'wave' (filename source)."}
+      }
+    },
+    "np": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "servant_slot": {"type": "integer", "minimum": 0, "maximum": 2},
+        "wave": {"type": "integer", "minimum": 1},
+        "card_coord": {
+          "description": "Tap coordinate of the NP card when it appears; required when enabled.",
+          "oneOf": [
+            {"type": "null"},
+            {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
+          ]
+        },
+        "charge_threshold": {
+          "type": "number", "minimum": 0, "maximum": 255,
+          "description": "Mean brightness above which the NP charge gauge counts as charged."
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "live_taps": {"type": "boolean"},
+        "live_serial": {"oneOf": [{"type": "null"}, {"const": "127.0.0.1:5556"}]}
+      }
+    },
+    "park_on_unknown": {"const": true},
+    "tap_delay_ms": {"type": "integer", "minimum": 0},
+    "templates_dir": {"oneOf": [{"type": "null"}, {"type": "string"}]}
+  }
+}

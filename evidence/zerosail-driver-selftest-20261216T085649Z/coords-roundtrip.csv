@@ -1,0 +1,13 @@
+point,direction,x,y,mapped_x,mapped_y,back_x,back_y,exact
+attack,guest_to_screen_and_back,915,590,915,590,915,590,1
+attack,screen_to_game_and_back,915,590,4575/4,1235/2,915,590,1
+attack,game_to_screen_and_back,915,590,732,568,915,590,1
+card_slot_0,guest_to_screen_and_back,130,520,130,520,130,520,1
+card_slot_0,screen_to_game_and_back,130,520,325/2,530,130,520,1
+card_slot_0,game_to_screen_and_back,130,520,104,512,130,520,1
+card_slot_1,guest_to_screen_and_back,320,520,320,520,320,520,1
+card_slot_1,screen_to_game_and_back,320,520,400,530,320,520,1
+card_slot_1,game_to_screen_and_back,320,520,256,512,320,520,1
+card_slot_2,guest_to_screen_and_back,510,520,510,520,510,520,1
+card_slot_2,screen_to_game_and_back,510,520,1275/2,530,510,520,1
+card_slot_2,game_to_screen_and_back,510,520,408,512,510,520,1
