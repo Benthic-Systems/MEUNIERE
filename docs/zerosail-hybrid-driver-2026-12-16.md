@@ -194,9 +194,8 @@ Harness: `tools/run_selftest.py`. Evidence:
 36 manifest rows excluding itself).
 
 Environment: Python 3.14.8, OpenCV 5.1.0 (opencv-python-headless
-5.1.0.95), NumPy 2.5.5, Windows 11; dedicated venv
-`C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv\`;
-nothing installed into the base miniconda environment.
+5.1.0.95), NumPy 2.5.5, Windows 11; dedicated venv outside the repo;
+nothing installed into the base environment.
 
 | check | result | numbers |
 |---|---|---|

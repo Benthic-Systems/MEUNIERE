@@ -2,9 +2,7 @@
 __pycache__/
 *.py[cod]
 
-# Local virtual environments are never committed.  The driver venv lives at
-# C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv (outside
-# this repo); these patterns cover it by name and any in-tree venv.
+# Local virtual environments are never committed.
 zerosail-driver-venv/
 .venv/
 venv/

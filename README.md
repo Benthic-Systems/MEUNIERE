@@ -40,8 +40,8 @@ Host Python is 3.14.8. Create a dedicated venv and install the two
 dependencies (never into the base environment):
 
 ```
-C:\Users\alyss\miniconda3\python.exe -m venv C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv
-C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv\Scripts\python.exe -m pip install opencv-python-headless numpy
+python -m venv <venv-dir>
+<venv-dir>\Scripts\python.exe -m pip install opencv-python-headless numpy
 ```
 
 Versions used: Python 3.14.8, opencv-python-headless 5.1.0.95 (OpenCV
