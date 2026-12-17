@@ -198,6 +198,12 @@ def _check(cfg):
         errors.append("results_dismiss.enabled: expected a boolean")
     if dismiss["template"] is not None and not isinstance(dismiss["template"], str):
         errors.append("results_dismiss.template: expected null or a path string")
+    if dismiss["enabled"] and (
+            not isinstance(dismiss["template"], str)
+            or not dismiss["template"].strip()):
+        errors.append(
+            "results_dismiss.template: required non-empty path when "
+            "results_dismiss.enabled is true")
     if dismiss["coord"] is not None and (
             not _is_point(dismiss["coord"]) or not _in_bounds(dismiss["coord"])):
         errors.append("results_dismiss.coord: expected null or an in-bounds point")

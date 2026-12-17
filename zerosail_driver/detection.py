@@ -165,6 +165,17 @@ class Detector:
             if image is None:
                 raise DetectionError(
                     "cannot read results template %r" % results_template)
+            height, width = image.shape[:2]
+            if height <= 0 or width <= 0:
+                raise DetectionError(
+                    "results template %r is empty (%dx%d)"
+                    % (results_template, width, height))
+            if height > NATIVE_HEIGHT or width > NATIVE_WIDTH:
+                raise DetectionError(
+                    "results template %r is %dx%d; it must fit within the "
+                    "native %dx%d frame"
+                    % (results_template, width, height,
+                       NATIVE_WIDTH, NATIVE_HEIGHT))
             self.results_template = np.ascontiguousarray(image)
 
     def _loc(self, image, name, rect):

@@ -8,6 +8,7 @@ at all 65 labelled card positions.
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -104,6 +105,28 @@ class ResultsTemplateTests(unittest.TestCase):
     def test_unreadable_results_template_is_an_error(self):
         with self.assertRaises(DetectionError):
             self._detector(os.path.join(self.tmp.name, "missing.png"))
+
+    def test_empty_results_template_file_is_an_error(self):
+        empty = os.path.join(self.tmp.name, "empty.png")
+        open(empty, "wb").close()
+        with self.assertRaises(DetectionError):
+            self._detector(empty)
+
+    def test_zero_sized_results_template_is_an_error(self):
+        zero = np.zeros((0, 10, 3), np.uint8)
+        with mock.patch("zerosail_driver.detection.cv2.imread",
+                        return_value=zero):
+            with self.assertRaises(DetectionError) as ctx:
+                self._detector("synthetic.png")
+        self.assertIn("empty", str(ctx.exception))
+
+    def test_oversized_results_template_is_an_error(self):
+        for width, height in ((1030, 12), (12, 800)):
+            path = os.path.join(self.tmp.name, "oversized-%dx%d.png" % (width, height))
+            cv2.imwrite(path, np.zeros((height, width, 3), np.uint8))
+            with self.assertRaises(DetectionError) as ctx:
+                self._detector(path)
+            self.assertIn("must fit within", str(ctx.exception))
 
 
 if __name__ == "__main__":

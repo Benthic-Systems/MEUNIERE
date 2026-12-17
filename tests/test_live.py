@@ -439,8 +439,8 @@ class LiveRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_config(
                 tmp, consent=CONSENT, render_wait_ms=0,
-                results_dismiss={"enabled": True, "coord": [512, 384],
-                                 "max_taps": 1})
+                results_dismiss={"enabled": True, "template": "synthetic.png",
+                                 "coord": [512, 384], "max_taps": 1})
             with mock.patch.object(subprocess, "run", fake), \
                     mock.patch("zerosail_driver.cli.Detector",
                                return_value=detector):
@@ -605,7 +605,7 @@ class PolicyAttackLastTests(unittest.TestCase):
         action = policy.decide(state, cfg, 1)
         self.assertTrue(action.park)
         self.assertEqual(action.taps, ())
-        cfg["results_dismiss"] = {"enabled": True, "template": None,
+        cfg["results_dismiss"] = {"enabled": True, "template": "x.png",
                                   "coord": [512, 384], "max_taps": 1}
         action = policy.decide(state, cfg, 1)
         self.assertFalse(action.park)
