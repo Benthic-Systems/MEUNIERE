@@ -33,9 +33,11 @@ gauge has read up to 54.94. Only `fixed-slot` may run live.
 4. Hash (SHA-256 of the PNG bytes), decode, detect, decide.
 5. If the action is a tap sequence: verify every coordinate is one of the
    configured card slots, the Attack button or the NP card coordinate,
-   then `adb -s <serial> shell input tap x y` per tap. Consecutive card
-   taps are separated by `tap_delay_ms`; after the final card tap the
-   driver waits `pre_attack_settle_ms` before the Attack tap, and nothing
+   and that the final tap is the configured Attack coordinate (otherwise
+   park with zero taps), then `adb -s <serial> shell input tap x y` per
+   tap. Consecutive card
+   taps are separated by `tap_delay_ms`; immediately before the Attack tap
+   the driver waits `pre_attack_settle_ms`, and nothing
    sleeps after Attack itself. A sequence with fewer than two taps gets no
    pre-Attack settle.
 6. Audit one JSONL line (host UTC, frame hash, per-template scores,
@@ -57,6 +59,9 @@ detection error during the run, 2 refused before driving.
 - The driver never recognises, and therefore never taps, shop, SQ,
   refill, purchase or credential screens; anything outside card selection
   parks.
+- A tap sequence whose final tap is not the configured Attack coordinate
+  parks with zero taps: the pre-Attack settle is keyed to the Attack
+  coordinate, never to an unverified tap position.
 - No host-mouse or GUI automation: only direct adb input taps.
 - No airtest, no minitouch.
 - The pinned serial check fails closed on a missing, extra or non-`device`

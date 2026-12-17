@@ -2,6 +2,14 @@
 
 The driver is transport-agnostic.  With DryRunTransport it replays
 recorded frames and records taps in memory; nothing is spawned.
+
+Pacing scope: the only supported CLI path that constructs ``Driver`` is
+``dryrun`` with ``DryRunTransport`` (``is_dry_run`` true), which never
+sleeps.  The non-dry-run branch below shares the configured
+``tap_delay_ms`` field (default 200, the same field the live command
+uses) for backward compatibility: a library user who calls ``Driver``
+directly with a non-dry-run transport gets that configured delay between
+taps.
 """
 
 import time

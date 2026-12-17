@@ -21,7 +21,7 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from zerosail_driver import cli, policy
+from zerosail_driver import cli, config as config_module, policy
 from zerosail_driver.constants import ADB_PATH, PINNED_SERIAL
 from zerosail_driver.transport import AdbTransport, TransportError
 
@@ -406,6 +406,86 @@ class LiveRunTests(unittest.TestCase):
             record = _read_audit(out_dir)[0]
             self.assertTrue(record["action"]["park"])
             self.assertIn("outside the configured", record["action"]["reason"])
+
+    def test_non_attack_final_tap_parks_with_zero_taps(self):
+        fake = FakeAdb()
+        state = _State("CARD_SELECTION")
+        bad = policy.Action(
+            "tap_sequence", ((130, 520), (320, 520), (510, 520)),
+            "stub: sequence without an attack tap")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)), \
+                    mock.patch("zerosail_driver.live.decide", return_value=bad), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.tap_calls(), [])
+            sleep_mock.assert_not_called()
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertEqual(record["action"]["taps"], [])
+            self.assertIn("Attack coordinate", record["action"]["reason"])
+
+    def test_custom_attack_coordinate_gets_the_settle(self):
+        fake = FakeAdb()
+        state = _State("CARD_SELECTION")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT,
+                                 cards={"attack_coord": [900, 600]},
+                                 tap_delay_ms=100, pre_attack_settle_ms=500,
+                                 render_wait_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.tap_calls()[-1][-2:], ["900", "600"])
+            self.assertEqual([call.args[0] for call in sleep_mock.call_args_list],
+                             [0.1, 0.1, 0.5])
+            self.assertFalse(_read_audit(out_dir)[0]["action"]["park"])
+
+    def test_single_tap_sequence_gets_no_settle(self):
+        fake = FakeAdb()
+        state = _State("CARD_SELECTION")
+        single = policy.Action("tap_sequence", ((915, 590),), "single attack tap")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=StubDetector(state)), \
+                    mock.patch("zerosail_driver.live.decide",
+                               return_value=single), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
+                code, _, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(len(fake.tap_calls()), 1)
+            sleep_mock.assert_not_called()
+
+
+class PolicyAttackLastTests(unittest.TestCase):
+    """Policy tap sequences must end with the configured Attack coordinate."""
+
+    def test_fixed_slot_sequence_ends_with_attack_coord(self):
+        cfg = config_module.default_config()
+        action = policy.decide(_State("CARD_SELECTION"), cfg, 1)
+        self.assertFalse(action.park)
+        self.assertEqual(len(action.taps), 4)
+        self.assertEqual(action.taps[-1], tuple(cfg["cards"]["attack_coord"]))
+
+    def test_np_aware_sequence_ends_with_attack_coord(self):
+        cfg = config_module.validate_config({
+            "config_version": 1, "mode": "np-aware",
+            "np": {"enabled": True, "wave": 1, "card_coord": [130, 520]}})
+        state = _State("CARD_SELECTION")
+        state.np_available = [True, True, True]
+        action = policy.decide(state, cfg, 1)
+        self.assertFalse(action.park)
+        self.assertEqual(len(action.taps), 4)
+        self.assertEqual(action.taps[-1], tuple(cfg["cards"]["attack_coord"]))
 
 
 class NoLiveDuringDryRunOrSelftestTests(unittest.TestCase):

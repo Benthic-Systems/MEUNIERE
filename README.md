@@ -102,7 +102,12 @@ observation, and `pre_attack_settle_ms` 1000 follows the same limited
 observation that the Attack tap needs a longer settle than a card tap. They
 are not universally validated. This timing split does not resolve or unpark
 item (B) (the turn-boundary work stays parked by user decision), and it does
-not authorize a live run.
+not authorize a live run. The live command also enforces that a tap sequence
+ends with the configured Attack coordinate and parks with zero taps
+otherwise. The legacy non-dry-run `Driver` path, if called directly by
+library users, shares the configured `tap_delay_ms` (default 200); the only
+CLI path that constructs `Driver` is `dryrun` with `DryRunTransport`, which
+never sleeps.
 
 `--frames-out` saves every captured frame byte-exactly plus `audit.jsonl`.
 Without it the audit goes to `live-<UTC>/audit.jsonl` in the current
