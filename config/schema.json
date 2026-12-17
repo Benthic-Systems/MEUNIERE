@@ -91,10 +91,17 @@
       }
     },
     "park_on_unknown": {"const": true},
-    "tap_delay_ms": {"type": "integer", "minimum": 0},
+    "tap_delay_ms": {
+      "type": "integer", "minimum": 0,
+      "description": "Live only: delay between consecutive card taps. Default 200."
+    },
+    "pre_attack_settle_ms": {
+      "type": "integer", "minimum": 0,
+      "description": "Live only: settle delay between the final card tap and the Attack tap. The default 1000 is a configurable starting value based on limited prep-session observation, not a validated universal guarantee."
+    },
     "render_wait_ms": {
       "type": "integer", "minimum": 0,
-      "description": "Live only: settle time after a tap sequence before the next screencap. Unvalidated against a guest."
+      "description": "Live only: settle time after a tap sequence before the next screencap. The default 800 comes from a single prep-session observation, not a validated universal guarantee. Unvalidated against a guest."
     },
     "templates_dir": {"oneOf": [{"type": "null"}, {"type": "string"}]}
   }

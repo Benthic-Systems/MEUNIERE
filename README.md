@@ -69,7 +69,10 @@ guest. It drives the current guest over the pinned adb binary
 `127.0.0.1:5556`: explicit `adb connect`, then `adb devices` must list
 exactly that serial in state `device`, then each step captures a frame with
 `exec-out screencap -p`, detects, decides, taps with `shell input tap x y`,
-waits `render_wait_ms` for the next screen and audits. Taps are limited to
+waits `render_wait_ms` for the next screen and audits. Taps are paced by
+`tap_delay_ms` between consecutive card taps and by `pre_attack_settle_ms`
+between the final card tap and Attack (nothing sleeps after Attack itself).
+Taps are limited to
 the configured card slots, the Attack button and the NP card coordinate;
 anything unrecognised parks with zero taps.
 
@@ -91,6 +94,15 @@ sampler with an explicit clock mapping) comes first, and driver validation
 piggybacks on an already-required prep VM session with the sole VM operator.
 The driver is a tap source and a screen capturer: it must never share a
 window with a measurement.
+
+Timing defaults (`tap_delay_ms` 200, `pre_attack_settle_ms` 1000,
+`render_wait_ms` 800) are conservative starting values, not measured
+guarantees: `render_wait_ms` 800 came from a single prep-session
+observation, and `pre_attack_settle_ms` 1000 follows the same limited
+observation that the Attack tap needs a longer settle than a card tap. They
+are not universally validated. This timing split does not resolve or unpark
+item (B) (the turn-boundary work stays parked by user decision), and it does
+not authorize a live run.
 
 `--frames-out` saves every captured frame byte-exactly plus `audit.jsonl`.
 Without it the audit goes to `live-<UTC>/audit.jsonl` in the current
@@ -124,7 +136,8 @@ are rejected. Coordinates are in 1024x768 screenshot/guest space.
 | `consent.live_taps` | must be true before AdbTransport will even construct |
 | `consent.live_serial` | must equal the pinned serial `127.0.0.1:5556` |
 | `park_on_unknown` | must be true; unrecognised screens park |
-| `tap_delay_ms` | delay between taps on a live transport |
+| `tap_delay_ms` | live only: delay between consecutive card taps (default 200) |
+| `pre_attack_settle_ms` | live only: settle delay between the final card tap and the Attack tap (default 1000) |
 | `render_wait_ms` | live only: settle time after a tap sequence before the next screencap (default 800) |
 | `templates_dir` | optional template directory override |
 
@@ -163,7 +176,8 @@ refuses to guess whether an attack was already issued.
 One JSONL record per processed frame: host UTC timestamp, frame path and
 SHA-256, detected state, per-template match scores, wave, turn, chosen
 action, tap coordinates, and `dry_run` / `live` markers. Live records add
-`device`, `render_wait_ms` and `tap_delay_ms`. The driver never reads,
+`device`, `render_wait_ms`, `tap_delay_ms` and `pre_attack_settle_ms`. The
+driver never reads,
 logs or hashes credentials or account data.
 
 ## Templates and provenance

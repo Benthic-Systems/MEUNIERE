@@ -13,8 +13,10 @@ strict:
 * Every tap must be one of the configured card slots, the Attack button or
   the NP card coordinate.  Anything else parks instead of tapping.
 * An unrecognised frame parks with the frame hash and zero taps.
-* Taps are rate limited by ``tap_delay_ms``; after a tap sequence the
-  session waits ``render_wait_ms`` for the next screen to render.
+* Taps are paced in three stages: ``tap_delay_ms`` between consecutive
+  card taps, ``pre_attack_settle_ms`` between the final card tap and the
+  Attack tap, and ``render_wait_ms`` after the tap sequence for the next
+  screen to render.
 
 Nothing here reads account files, credentials or save contents.
 """
@@ -139,10 +141,23 @@ class LiveSession:
                         "refusing taps outside the configured card/attack "
                         "coordinates: %r" % (rogue,))
 
-            for x, y in action.taps:
+            # A policy tap sequence always ends with the Attack tap (fixed
+            # slot: three cards then Attack; np-aware: NP card, face cards,
+            # then Attack), so the last tap is Attack.  Consecutive taps are
+            # paced by tap_delay_ms, the final card is followed by the longer
+            # pre_attack_settle_ms before Attack, and nothing sleeps after
+            # Attack itself (render_wait_ms covers the next screen).
+            taps = list(action.taps)
+            for index, (x, y) in enumerate(taps):
                 self.transport.tap(x, y)
-                if self.config["tap_delay_ms"]:
-                    self._sleep(self.config["tap_delay_ms"] / 1000.0)
+                if index == len(taps) - 1:
+                    break
+                if index == len(taps) - 2:
+                    delay_ms = self.config["pre_attack_settle_ms"]
+                else:
+                    delay_ms = self.config["tap_delay_ms"]
+                if delay_ms:
+                    self._sleep(delay_ms / 1000.0)
 
             self.audit.write(decision_record(
                 seq=seq, mode=self.config["mode"],
@@ -153,6 +168,7 @@ class LiveSession:
                     "device": self.transport.serial,
                     "render_wait_ms": self.config["render_wait_ms"],
                     "tap_delay_ms": self.config["tap_delay_ms"],
+                    "pre_attack_settle_ms": self.config["pre_attack_settle_ms"],
                 }))
 
             if self.frames_out is not None:
