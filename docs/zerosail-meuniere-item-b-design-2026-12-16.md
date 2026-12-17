@@ -1,10 +1,18 @@
 # MEUNIERE item (B) design note - state-polling wait and dismissal
 
 Date: 2026-12-16
-Status: design proposal only. No code changed. No VM, emulator, adb or guest
+Status: design proposal only. No VM, emulator, adb or guest
 was used. Item (B) remains parked by user decision (2026-12-16); this note
 exists so a future, explicitly authorized prep session has a concrete
 prerequisite to implement and test.
+
+Update 2026-12-17 (offline only): the state-polling wait and Attack bridge
+mechanism from item 2/4 below is now implemented in `live.py` (bounded
+poll after the last card tap; the Attack tap is sent only on a strict
+ATTACK_READY detection, otherwise the step parks) with mocked tests. The
+results-display state (1) and the dismissal action (3) are still NOT
+implemented, the mechanism is unvalidated against a guest, and item (B)
+remains PARKED. No VM or adb was used for this update.
 
 ## Problem recap (from zerosail-meuniere-turn-dismiss-retest-2026-12-16.md)
 

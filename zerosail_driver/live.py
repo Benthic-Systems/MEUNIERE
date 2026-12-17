@@ -13,10 +13,12 @@ strict:
 * Every tap must be one of the configured card slots, the Attack button or
   the NP card coordinate.  Anything else parks instead of tapping.
 * An unrecognised frame parks with the frame hash and zero taps.
-* Taps are paced in three stages: ``tap_delay_ms`` between consecutive
-  card taps, ``pre_attack_settle_ms`` immediately before the Attack tap,
-  and ``render_wait_ms`` after the tap sequence for the next screen to
-  render.  A tap sequence whose final tap is not the configured Attack
+* Card taps are paced by ``tap_delay_ms``.  The Attack tap is bridged:
+  after the last card tap the session waits ``pre_attack_settle_ms``, polls
+  (screencap + detect) every ``render_wait_ms``, bounded by
+  ``post_card_timeout_ms``, until the screen is strictly ATTACK_READY, taps
+  Attack only then, and afterwards waits ``render_wait_ms`` for the next
+  screen.  A tap sequence whose final tap is not the configured Attack
   coordinate parks with zero taps.
 
 Nothing here reads account files, credentials or save contents.
@@ -29,7 +31,8 @@ from pathlib import Path
 
 from .audit import decision_record
 from .constants import PINNED_SERIAL
-from .policy import WaveError, WaveTracker, decide, park_action
+from .detection import STATE_ATTACK_READY
+from .policy import Action, WaveError, WaveTracker, decide, park_action
 
 
 class LiveRefused(RuntimeError):
@@ -148,37 +151,52 @@ class LiveSession:
                         "configured Attack coordinate %r: last tap %r"
                         % (attack_coord, tuple(action.taps[-1])))
 
-            # Pacing is keyed to the Attack coordinate, not to tap position:
-            # consecutive taps are paced by tap_delay_ms and the tap
-            # immediately before Attack is paced by pre_attack_settle_ms.
-            # A sequence only executes when its final tap is Attack (checked
-            # above), so a future policy change cannot silently misplace the
-            # settle - it parks instead.  Nothing sleeps after Attack itself;
-            # render_wait_ms covers the next screen.
+            # Card taps are paced by tap_delay_ms.  The final Attack tap is
+            # never sent blind: after the last card tap the session waits
+            # pre_attack_settle_ms once, then polls (screencap + detect every
+            # render_wait_ms, bounded by post_card_timeout_ms) until the
+            # screen is strictly ATTACK_READY, and only then taps Attack.
+            # If Attack is never confirmed the step parks with the cards
+            # already sent, recorded honestly in the audit action.
+            poll_info = None
             taps = list(action.taps)
-            for index, (x, y) in enumerate(taps):
-                self.transport.tap(x, y)
-                if index == len(taps) - 1:
-                    break
-                next_tap = tuple(taps[index + 1])
-                if index == len(taps) - 2 and next_tap == attack_coord:
-                    delay_ms = self.config["pre_attack_settle_ms"]
+            if len(taps) >= 2:
+                for index, (x, y) in enumerate(taps[:-1]):
+                    self.transport.tap(x, y)
+                    if index < len(taps) - 2 and self.config["tap_delay_ms"]:
+                        self._sleep(self.config["tap_delay_ms"] / 1000.0)
+                ready, poll_info = self._await_attack_ready()
+                if ready:
+                    self.transport.tap(*taps[-1])
                 else:
-                    delay_ms = self.config["tap_delay_ms"]
-                if delay_ms:
-                    self._sleep(delay_ms / 1000.0)
+                    action = Action(
+                        "tap_sequence", taps[:-1],
+                        "post-card wait: Attack not confirmed within %d ms "
+                        "(polls %d, last state %r)"
+                        % (self.config["post_card_timeout_ms"],
+                           poll_info["polls"], poll_info["last_state"]),
+                        park=True)
+            else:
+                # Degenerate single-tap sequence (no policy produces one):
+                # send it as-is with no settle, as before.
+                for x, y in taps:
+                    self.transport.tap(x, y)
 
+            extra = {
+                "device": self.transport.serial,
+                "render_wait_ms": self.config["render_wait_ms"],
+                "tap_delay_ms": self.config["tap_delay_ms"],
+                "pre_attack_settle_ms": self.config["pre_attack_settle_ms"],
+                "post_card_timeout_ms": self.config["post_card_timeout_ms"],
+            }
+            if poll_info is not None:
+                extra["post_card_wait"] = poll_info
             self.audit.write(decision_record(
                 seq=seq, mode=self.config["mode"],
                 dry_run=self.transport.is_dry_run,
                 frame=frame, state=state, action=action, wave=wave,
                 turn=turn,
-                extra={
-                    "device": self.transport.serial,
-                    "render_wait_ms": self.config["render_wait_ms"],
-                    "tap_delay_ms": self.config["tap_delay_ms"],
-                    "pre_attack_settle_ms": self.config["pre_attack_settle_ms"],
-                }))
+                extra=extra))
 
             if self.frames_out is not None:
                 self._save_frame(frame, seq)
@@ -201,6 +219,38 @@ class LiveSession:
                 result.completed = True
                 break
         return result
+
+    def _await_attack_ready(self):
+        """Bounded state-polling wait after the final card tap.
+
+        Waits ``pre_attack_settle_ms`` once, then polls (screencap + detect)
+        every ``render_wait_ms`` until the screen is strictly
+        ``ATTACK_READY`` or ``post_card_timeout_ms`` has elapsed.  Never
+        taps: the caller sends the Attack bridge tap only on True.  A zero
+        poll interval degenerates to a single poll.
+        """
+        poll_ms = self.config["render_wait_ms"]
+        timeout_ms = self.config["post_card_timeout_ms"]
+        info = {"polls": 0, "elapsed_ms": 0, "last_state": None}
+        elapsed = 0
+        initial_ms = self.config["pre_attack_settle_ms"]
+        if initial_ms:
+            self._sleep(initial_ms / 1000.0)
+            elapsed += initial_ms
+        while True:
+            frame = self.transport.screencap()
+            state = self.detector.detect(
+                frame.image,
+                np_charge_threshold=self.config["np"]["charge_threshold"])
+            info["polls"] += 1
+            info["elapsed_ms"] = elapsed
+            info["last_state"] = state.state
+            if state.state == STATE_ATTACK_READY:
+                return True, info
+            if elapsed >= timeout_ms or poll_ms <= 0:
+                return False, info
+            self._sleep(poll_ms / 1000.0)
+            elapsed += poll_ms
 
     def _save_frame(self, frame, seq):
         name = "%04d_%s.png" % (seq, frame.sha256[:12])

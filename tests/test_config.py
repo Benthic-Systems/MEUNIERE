@@ -26,6 +26,7 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(cfg["consent"]["live_taps"])
         self.assertEqual(cfg["tap_delay_ms"], 200)
         self.assertEqual(cfg["pre_attack_settle_ms"], 1000)
+        self.assertEqual(cfg["post_card_timeout_ms"], 45000)
         self.assertEqual(cfg["render_wait_ms"], 800)
 
     def test_example_configs_load(self):
@@ -35,6 +36,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg["screen"], {"width": 1024, "height": 768})
             self.assertEqual(cfg["tap_delay_ms"], 200)
             self.assertEqual(cfg["pre_attack_settle_ms"], 1000)
+            self.assertEqual(cfg["post_card_timeout_ms"], 45000)
             self.assertEqual(cfg["render_wait_ms"], 800)
             if name == "example-np-aware.json":
                 self.assertEqual(cfg["mode"], "np-aware")
@@ -84,6 +86,8 @@ class ConfigTests(unittest.TestCase):
             (dict(base, tap_delay_ms=-1), "tap_delay_ms"),
             (dict(base, pre_attack_settle_ms=-1), "pre_attack_settle_ms"),
             (dict(base, pre_attack_settle_ms=True), "pre_attack_settle_ms"),
+            (dict(base, post_card_timeout_ms=-1), "post_card_timeout_ms"),
+            (dict(base, post_card_timeout_ms=True), "post_card_timeout_ms"),
             (dict(base, templates_dir=5), "templates_dir"),
         ]
         for document, needle in cases:

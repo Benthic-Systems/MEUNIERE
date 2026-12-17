@@ -102,6 +102,19 @@ class StubDetector:
         return self.state
 
 
+class SequenceDetector:
+    """Returns scripted frame states in order; repeats the last one."""
+
+    def __init__(self, states):
+        self.states = list(states)
+        self.calls = 0
+
+    def detect(self, image, np_charge_threshold=55.0):
+        state = self.states[min(self.calls, len(self.states) - 1)]
+        self.calls += 1
+        return state
+
+
 def _write_config(tmp, **overrides):
     document = {"config_version": 1, "mode": "fixed-slot"}
     document.update(overrides)
@@ -239,14 +252,15 @@ class LiveRunTests(unittest.TestCase):
 
     def test_one_step_taps_audits_and_saves_frame(self):
         fake = FakeAdb()
-        state = _State("CARD_SELECTION")
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_config(tmp, consent=CONSENT,
                                  tap_delay_ms=150, pre_attack_settle_ms=300,
                                  render_wait_ms=250)
             with mock.patch.object(subprocess, "run", fake), \
                     mock.patch("zerosail_driver.cli.Detector",
-                               return_value=StubDetector(state)), \
+                               return_value=detector), \
                     mock.patch.object(time, "sleep") as sleep_mock:
                 code, out_dir, stdout, stderr = _run_live(path)
             self.assertEqual(code, 0, stderr)
@@ -257,6 +271,7 @@ class LiveRunTests(unittest.TestCase):
                 [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "130", "520"],
                 [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "320", "520"],
                 [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "510", "520"],
+                [ADB_PATH, "-s", PINNED_SERIAL, "exec-out", "screencap", "-p"],
                 [ADB_PATH, "-s", PINNED_SERIAL, "shell", "input", "tap", "915", "590"],
             ])
             self.assertEqual([call.args[0] for call in sleep_mock.call_args_list],
@@ -285,6 +300,10 @@ class LiveRunTests(unittest.TestCase):
             self.assertEqual(record["render_wait_ms"], 250)
             self.assertEqual(record["tap_delay_ms"], 150)
             self.assertEqual(record["pre_attack_settle_ms"], 300)
+            self.assertEqual(record["post_card_timeout_ms"], 45000)
+            self.assertEqual(record["post_card_wait"]["polls"], 1)
+            self.assertEqual(record["post_card_wait"]["last_state"],
+                             "ATTACK_READY")
 
             saved = sorted(os.listdir(out_dir))
             self.assertEqual(len([n for n in saved if n.endswith(".png")]), 1)
@@ -301,7 +320,8 @@ class LiveRunTests(unittest.TestCase):
     def test_tap_and_sleep_order_is_interleaved(self):
         events = []
         fake = FakeAdb()
-        state = _State("CARD_SELECTION")
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
 
         def run(argv, **kwargs):
             result = fake(argv, **kwargs)
@@ -318,7 +338,7 @@ class LiveRunTests(unittest.TestCase):
                                  render_wait_ms=800)
             with mock.patch.object(subprocess, "run", run), \
                     mock.patch("zerosail_driver.cli.Detector",
-                               return_value=StubDetector(state)), \
+                               return_value=detector), \
                     mock.patch.object(time, "sleep", side_effect=sleep):
                 code, _, _, stderr = _run_live(path)
         self.assertEqual(code, 0, stderr)
@@ -331,12 +351,13 @@ class LiveRunTests(unittest.TestCase):
 
     def test_default_config_timing_is_used_and_audited(self):
         fake = FakeAdb()
-        state = _State("CARD_SELECTION")
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_config(tmp, consent=CONSENT)
             with mock.patch.object(subprocess, "run", fake), \
                     mock.patch("zerosail_driver.cli.Detector",
-                               return_value=StubDetector(state)), \
+                               return_value=detector), \
                     mock.patch.object(time, "sleep") as sleep_mock:
                 code, out_dir, _, stderr = _run_live(path)
             self.assertEqual(code, 0, stderr)
@@ -346,6 +367,56 @@ class LiveRunTests(unittest.TestCase):
             self.assertEqual(record["tap_delay_ms"], 200)
             self.assertEqual(record["pre_attack_settle_ms"], 1000)
             self.assertEqual(record["render_wait_ms"], 800)
+            self.assertEqual(record["post_card_timeout_ms"], 45000)
+
+    def test_post_card_poll_waits_for_attack_ready(self):
+        fake = FakeAdb()
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT,
+                                 tap_delay_ms=200, pre_attack_settle_ms=1000,
+                                 render_wait_ms=800)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.tap_calls()[-1][-2:], ["915", "590"])
+            self.assertEqual([call.args[0] for call in sleep_mock.call_args_list],
+                             [0.2, 0.2, 1.0, 0.8, 0.8])
+            record = _read_audit(out_dir)[0]
+            self.assertFalse(record["action"]["park"])
+            self.assertEqual(record["post_card_wait"]["polls"], 2)
+
+    def test_post_card_poll_timeout_parks_after_cards(self):
+        fake = FakeAdb()
+        detector = SequenceDetector([_State("CARD_SELECTION")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT,
+                                 tap_delay_ms=200, pre_attack_settle_ms=1000,
+                                 render_wait_ms=800, post_card_timeout_ms=1600)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            tapped = [call[-2:] for call in fake.tap_calls()]
+            self.assertEqual(tapped, [["130", "520"], ["320", "520"],
+                                      ["510", "520"]])
+            self.assertEqual([call.args[0] for call in sleep_mock.call_args_list],
+                             [0.2, 0.2, 1.0, 0.8])
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertEqual(record["action"]["taps"],
+                             [[130, 520], [320, 520], [510, 520]])
+            self.assertIn("post-card wait", record["action"]["reason"])
+            self.assertEqual(record["post_card_wait"]["polls"], 2)
+            self.assertEqual(record["post_card_wait"]["last_state"],
+                             "CARD_SELECTION")
 
     def test_park_on_unknown_emits_zero_taps(self):
         fake = FakeAdb()
@@ -374,18 +445,21 @@ class LiveRunTests(unittest.TestCase):
 
     def test_max_steps_stops_the_loop(self):
         fake = FakeAdb()
-        state = _State("CARD_SELECTION")
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY"),
+                                     _State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_config(tmp, consent=CONSENT,
                                  render_wait_ms=0, tap_delay_ms=0,
                                  pre_attack_settle_ms=0)
             with mock.patch.object(subprocess, "run", fake), \
                     mock.patch("zerosail_driver.cli.Detector",
-                               return_value=StubDetector(state)):
+                               return_value=detector):
                 code, out_dir, _, stderr = _run_live(path, ["--max-steps", "2"])
             self.assertEqual(code, 0, stderr)
             screencaps = [c for c in fake.calls if "screencap" in c]
-            self.assertEqual(len(screencaps), 2)
+            self.assertEqual(len(screencaps), 4)
             self.assertEqual(len(fake.tap_calls()), 8)
             self.assertEqual(len(_read_audit(out_dir)), 2)
 
@@ -431,7 +505,8 @@ class LiveRunTests(unittest.TestCase):
 
     def test_custom_attack_coordinate_gets_the_settle(self):
         fake = FakeAdb()
-        state = _State("CARD_SELECTION")
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_config(tmp, consent=CONSENT,
                                  cards={"attack_coord": [900, 600]},
@@ -439,7 +514,7 @@ class LiveRunTests(unittest.TestCase):
                                  render_wait_ms=0)
             with mock.patch.object(subprocess, "run", fake), \
                     mock.patch("zerosail_driver.cli.Detector",
-                               return_value=StubDetector(state)), \
+                               return_value=detector), \
                     mock.patch.object(time, "sleep") as sleep_mock:
                 code, out_dir, _, stderr = _run_live(path)
             self.assertEqual(code, 0, stderr)

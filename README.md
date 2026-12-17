@@ -69,9 +69,11 @@ guest. It drives the current guest over the pinned adb binary
 `127.0.0.1:5556`: explicit `adb connect`, then `adb devices` must list
 exactly that serial in state `device`, then each step captures a frame with
 `exec-out screencap -p`, detects, decides, taps with `shell input tap x y`,
-waits `render_wait_ms` for the next screen and audits. Taps are paced by
-`tap_delay_ms` between consecutive card taps and by `pre_attack_settle_ms`
-between the final card tap and Attack (nothing sleeps after Attack itself).
+waits `render_wait_ms` for the next screen and audits. Card taps are paced
+by `tap_delay_ms`; the Attack tap is bridged - after the final card tap the
+driver waits `pre_attack_settle_ms`, then polls every `render_wait_ms` until
+the screen is strictly ATTACK_READY or `post_card_timeout_ms` elapses, and
+taps Attack only on confirmation (nothing sleeps after Attack itself).
 Taps are limited to
 the configured card slots, the Attack button and the NP card coordinate;
 anything unrecognised parks with zero taps.
@@ -96,11 +98,13 @@ The driver is a tap source and a screen capturer: it must never share a
 window with a measurement.
 
 Timing defaults (`tap_delay_ms` 200, `pre_attack_settle_ms` 1000,
-`render_wait_ms` 800) are conservative starting values, not measured
-guarantees: `render_wait_ms` 800 came from a single prep-session
-observation, and `pre_attack_settle_ms` 1000 follows the same limited
-observation that the Attack tap needs a longer settle than a card tap. They
-are not universally validated. This timing split does not resolve or unpark
+`post_card_timeout_ms` 45000, `render_wait_ms` 800) are conservative
+starting values, not measured guarantees: `render_wait_ms` 800 came from a
+single prep-session observation, and the pre-Attack values follow the same
+limited observation that the Attack tap needs a longer settle than a card
+tap. They are not universally validated. The post-card wait polls the screen
+and only bridges the Attack tap on a strict ATTACK_READY detection, parking
+otherwise. This does not resolve or unpark
 item (B) (the turn-boundary work stays parked by user decision), and it does
 not authorize a live run. The live command also enforces that a tap sequence
 ends with the configured Attack coordinate and parks with zero taps
@@ -142,8 +146,9 @@ are rejected. Coordinates are in 1024x768 screenshot/guest space.
 | `consent.live_serial` | must equal the pinned serial `127.0.0.1:5556` |
 | `park_on_unknown` | must be true; unrecognised screens park |
 | `tap_delay_ms` | live only: delay between consecutive card taps (default 200) |
-| `pre_attack_settle_ms` | live only: settle delay between the final card tap and the Attack tap (default 1000) |
-| `render_wait_ms` | live only: settle time after a tap sequence before the next screencap (default 800) |
+| `pre_attack_settle_ms` | live only: one-time wait after the final card tap before post-card polling (default 1000) |
+| `post_card_timeout_ms` | live only: upper bound for the post-card polling wait; not ATTACK_READY within it parks (default 45000) |
+| `render_wait_ms` | live only: poll interval during the post-card wait, and settle time after a tap sequence before the next screencap (default 800) |
 | `templates_dir` | optional template directory override |
 
 `fixed-slot` taps three fixed card points then Attack. `np-aware` does
@@ -181,7 +186,9 @@ refuses to guess whether an attack was already issued.
 One JSONL record per processed frame: host UTC timestamp, frame path and
 SHA-256, detected state, per-template match scores, wave, turn, chosen
 action, tap coordinates, and `dry_run` / `live` markers. Live records add
-`device`, `render_wait_ms`, `tap_delay_ms` and `pre_attack_settle_ms`. The
+`device`, `render_wait_ms`, `tap_delay_ms`, `pre_attack_settle_ms`,
+`post_card_timeout_ms` and, when the post-card wait ran, a `post_card_wait`
+object (polls, elapsed_ms, last_state). The
 driver never reads,
 logs or hashes credentials or account data.
 

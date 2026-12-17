@@ -40,6 +40,7 @@ DEFAULT_CONFIG = {
     "park_on_unknown": True,
     "tap_delay_ms": 200,
     "pre_attack_settle_ms": 1000,
+    "post_card_timeout_ms": 45000,
     "render_wait_ms": 800,
     "templates_dir": None,
 }
@@ -191,6 +192,9 @@ def _check(cfg):
 
     if not _is_int(cfg["pre_attack_settle_ms"]) or cfg["pre_attack_settle_ms"] < 0:
         errors.append("pre_attack_settle_ms: expected an integer >= 0")
+
+    if not _is_int(cfg["post_card_timeout_ms"]) or cfg["post_card_timeout_ms"] < 0:
+        errors.append("post_card_timeout_ms: expected an integer >= 0")
 
     if not _is_int(cfg["render_wait_ms"]) or cfg["render_wait_ms"] < 0:
         errors.append("render_wait_ms: expected an integer >= 0")

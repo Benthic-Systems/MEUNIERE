@@ -34,16 +34,19 @@ gauge has read up to 54.94. Only `fixed-slot` may run live.
 5. If the action is a tap sequence: verify every coordinate is one of the
    configured card slots, the Attack button or the NP card coordinate,
    and that the final tap is the configured Attack coordinate (otherwise
-   park with zero taps), then `adb -s <serial> shell input tap x y` per
-   tap. Consecutive card
-   taps are separated by `tap_delay_ms`; immediately before the Attack tap
-   the driver waits `pre_attack_settle_ms`, and nothing
-   sleeps after Attack itself. A sequence with fewer than two taps gets no
-   pre-Attack settle.
+   park with zero taps). Then tap the card taps (`adb -s <serial> shell
+   input tap x y`) paced by `tap_delay_ms`, wait `pre_attack_settle_ms`
+   once, and poll (screencap + detect every `render_wait_ms`, bounded by
+   `post_card_timeout_ms`) until the screen is strictly ATTACK_READY.
+   Only then is the Attack tap bridged; if it is not confirmed in time the
+   step parks (the already-sent card taps are recorded in the audit
+   action). Nothing sleeps after Attack itself. A sequence with fewer than
+   two taps gets no settle or polling.
 6. Audit one JSONL line (host UTC, frame hash, per-template scores,
    state, wave, turn, action, taps, `mode`, `live: true`, `device`,
-   `render_wait_ms`, `tap_delay_ms`, `pre_attack_settle_ms`), optionally
-   save the frame
+   `render_wait_ms`, `tap_delay_ms`, `pre_attack_settle_ms`,
+   `post_card_timeout_ms`, and `post_card_wait` when the wait ran),
+   optionally save the frame
    byte-exactly under `--frames-out`.
 7. Sleep `render_wait_ms` and repeat.
 8. Stop on `--max-steps`, on policy completion (an action with no taps),
@@ -78,10 +81,13 @@ Everything that needs a real guest:
 - Render wait timing: `render_wait_ms` 800 is a starting value from a
   single prep-session observation, not a validated universal guarantee;
   attack animations are seconds long, so the next frame may still be an
-  animation frame (which parks). `pre_attack_settle_ms` 1000 is likewise a
-  configurable starting value based on the limited prep observation that
-  the Attack tap needs a longer settle than a card tap. The correct waits
-  or a state-polling wait must be measured in a prep VM session.
+  animation frame (which parks). `pre_attack_settle_ms` 1000 and
+  `post_card_timeout_ms` 45000 are likewise configurable starting values,
+  not validated. The whole post-card poll + Attack bridge path is
+  offline-tested only with mocked adb and a scripted detector: whether
+  ATTACK_READY is ever detected on a real guest (the recorded command
+  phase classified UNKNOWN with attack present but 1/5 card colours) is
+  UNVALIDATED and must be measured in a prep VM session.
 - Tap delivery and timing on the guest, and whether `input tap` needs a
   different coordinate space than the 1024x768 screencap (they coincide
   by design here).
@@ -99,6 +105,11 @@ The tap-timing split (`tap_delay_ms` between card taps, then
 `pre_attack_settle_ms` before Attack) is offline-tested only with mocked
 adb. It is unvalidated against a guest, does not change item (B) status
 (still parked), and does not authorize live execution.
+
+The post-card state-polling wait and Attack bridge are also offline-only:
+they are covered by mocked tests with a scripted detector. They do not
+close item (B), do not prove the bridge can ever fire on a real guest, and
+do not authorize live execution.
 
 ## Tests
 
