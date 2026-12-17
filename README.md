@@ -1,10 +1,5 @@
 # MEUNIERE
 
-MEUNIERE - host-side FGO battle driver for ZEROSAIL frame-time research.
-
-The name MEUNIERE was chosen by the user. It is not an acronym and this
-project does not expand it.
-
 A small, deliberately non-adaptive driver that combines an FGA-style
 authored policy (a text config that says what to tap) with FGO-py-style
 host-side detection (OpenCV template matching over adb screenshots).
