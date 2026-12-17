@@ -20,6 +20,11 @@ strict:
   Attack only then, and afterwards waits ``render_wait_ms`` for the next
   screen.  A tap sequence whose final tap is not the configured Attack
   coordinate parks with zero taps.
+* An optional results-display template (``results_dismiss.template``) gives
+  the chain-bonus results screen its own state.  It is never treated as card
+  selection or attack-ready: the step takes at most one configured,
+  allowlisted dismissal tap (bounded by ``results_dismiss.max_taps`` per
+  run) or parks.  The template and coordinate are UNVALIDATED.
 
 Nothing here reads account files, credentials or save contents.
 """
@@ -69,6 +74,8 @@ def allowed_tap_points(cfg):
     points.add(tuple(cfg["cards"]["attack_coord"]))
     if cfg["np"]["card_coord"] is not None:
         points.add(tuple(cfg["np"]["card_coord"]))
+    if cfg["results_dismiss"]["coord"] is not None:
+        points.add(tuple(cfg["results_dismiss"]["coord"]))
     return points
 
 
@@ -122,6 +129,7 @@ class LiveSession:
             self.frames_out.mkdir(parents=True, exist_ok=True)
         seq = 0
         turn = 1
+        self._dismissals = 0
         while self.max_steps is None or seq < self.max_steps:
             frame = self.transport.screencap()
             seq += 1
@@ -145,7 +153,8 @@ class LiveSession:
                     action = park_action(
                         "refusing taps outside the configured card/attack "
                         "coordinates: %r" % (rogue,))
-                elif action.taps and tuple(action.taps[-1]) != attack_coord:
+                elif (action.kind == "tap_sequence" and action.taps
+                      and tuple(action.taps[-1]) != attack_coord):
                     action = park_action(
                         "refusing a tap sequence that does not end with the "
                         "configured Attack coordinate %r: last tap %r"
@@ -160,7 +169,19 @@ class LiveSession:
             # already sent, recorded honestly in the audit action.
             poll_info = None
             taps = list(action.taps)
-            if len(taps) >= 2:
+            if action.kind == "dismiss":
+                # One configured, allowlisted dismissal tap per detected
+                # results display, hard-capped per run; never an attack.
+                limit = self.config["results_dismiss"]["max_taps"]
+                if self._dismissals >= limit:
+                    action = park_action(
+                        "results display: dismissal tap limit reached (%d)"
+                        % limit)
+                else:
+                    for x, y in taps:
+                        self.transport.tap(x, y)
+                    self._dismissals += 1
+            elif len(taps) >= 2:
                 for index, (x, y) in enumerate(taps[:-1]):
                     self.transport.tap(x, y)
                     if index < len(taps) - 2 and self.config["tap_delay_ms"]:
@@ -210,6 +231,12 @@ class LiveSession:
                 result.park_frame_sha256 = frame.sha256
                 result.park_reason = action.reason
                 break
+            if action.kind == "dismiss":
+                # A dismissal is not an attack: no turn/wave bookkeeping,
+                # just let the screen render and look again.
+                if self.config["render_wait_ms"]:
+                    self._sleep(self.config["render_wait_ms"] / 1000.0)
+                continue
             if action.taps:
                 self.waves.note_attack()
                 turn += 1

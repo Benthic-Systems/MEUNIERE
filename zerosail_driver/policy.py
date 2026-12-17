@@ -53,6 +53,16 @@ def park_action(reason):
 
 def decide(state, cfg, wave):
     """Choose an action for one detected frame."""
+    if state.state == detection.STATE_RESULTS_DISPLAY:
+        dismiss = cfg["results_dismiss"]
+        if dismiss["enabled"] and dismiss["coord"] is not None:
+            return Action(
+                "dismiss", [tuple(dismiss["coord"])],
+                "results display: configured dismissal tap "
+                "(coordinate UNVALIDATED against a guest)")
+        return park_action(
+            "results display detected; dismissal is unconfigured or "
+            "unvalidated - parking")
     if state.state == detection.STATE_ATTACK_READY:
         return park_action(
             "attack button visible but no selectable card colours; "

@@ -5,12 +5,15 @@ under the 0.05 compare threshold, and the card-colour argmin is correct
 at all 65 labelled card positions.
 """
 
+import os
+import tempfile
 import unittest
 
 import cv2
+import numpy as np
 
 from tests import fixtures
-from zerosail_driver.detection import Detector
+from zerosail_driver.detection import DetectionError, Detector
 
 
 @unittest.skipUnless(fixtures.labelled_available(),
@@ -54,6 +57,53 @@ class LabelledReplayTests(unittest.TestCase):
         for row in card_rows:
             self.assertEqual(self.states[row["abs_path"]].state,
                              "CARD_SELECTION", row["file_relpath"])
+
+
+class ResultsTemplateTests(unittest.TestCase):
+    """Results-display detection with a synthetic template (fully offline).
+
+    The real candidate template is UNVALIDATED across sessions; these tests
+    pin the mechanism only: a configured template that matches yields
+    RESULTS_DISPLAY, a non-match does not, and the state cannot appear or
+    override other states when the template is not configured.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        rng = np.random.default_rng(1234)
+        pattern = rng.integers(40, 220, size=(24, 32, 3), dtype=np.uint8)
+        self.template = os.path.join(self.tmp.name, "results.png")
+        cv2.imwrite(self.template, pattern)
+        self.frame_hit = np.zeros((768, 1024, 3), np.uint8)
+        self.frame_hit[400:424, 500:532] = pattern
+        self.frame_miss = np.zeros((768, 1024, 3), np.uint8)
+        self.thresholds = {"compare": 0.05, "select": 0.2}
+
+    def _detector(self, results_template):
+        return Detector(fixtures.TEMPLATES, self.thresholds,
+                        results_template=results_template)
+
+    def test_matching_frame_is_results_display(self):
+        state = self._detector(self.template).detect(self.frame_hit)
+        self.assertEqual(state.state, "RESULTS_DISPLAY")
+        self.assertIsNotNone(state.results)
+        self.assertIn("results", state.scores_json())
+
+    def test_non_matching_frame_is_not_results_display(self):
+        state = self._detector(self.template).detect(self.frame_miss)
+        self.assertNotEqual(state.state, "RESULTS_DISPLAY")
+        self.assertGreaterEqual(state.results.score, 0.05)
+
+    def test_state_cannot_appear_without_a_configured_template(self):
+        state = self._detector(None).detect(self.frame_hit)
+        self.assertNotEqual(state.state, "RESULTS_DISPLAY")
+        self.assertIsNone(state.results)
+        self.assertNotIn("results", state.scores_json())
+
+    def test_unreadable_results_template_is_an_error(self):
+        with self.assertRaises(DetectionError):
+            self._detector(os.path.join(self.tmp.name, "missing.png"))
 
 
 if __name__ == "__main__":

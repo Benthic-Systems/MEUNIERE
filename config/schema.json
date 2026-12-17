@@ -91,6 +91,26 @@
       }
     },
     "park_on_unknown": {"const": true},
+    "results_dismiss": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional handling of the chain-bonus results display. UNVALIDATED: the template and coordinate come from limited evidence and must be verified in a prep VM session before any live use.",
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Allow one configured dismissal tap when the results display is detected."},
+        "template": {
+          "oneOf": [{"type": "null"}, {"type": "string"}],
+          "description": "Path to a results-display template image. When null the state can never be detected."
+        },
+        "coord": {
+          "description": "Dismissal tap coordinate (in-bounds of 1024x768); required when enabled.",
+          "oneOf": [
+            {"type": "null"},
+            {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
+          ]
+        },
+        "max_taps": {"type": "integer", "minimum": 0, "description": "Hard cap on dismissal taps per run."}
+      }
+    },
     "tap_delay_ms": {
       "type": "integer", "minimum": 0,
       "description": "Live only: delay between consecutive card taps. Default 200."

@@ -28,6 +28,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["pre_attack_settle_ms"], 1000)
         self.assertEqual(cfg["post_card_timeout_ms"], 45000)
         self.assertEqual(cfg["render_wait_ms"], 800)
+        self.assertEqual(cfg["results_dismiss"],
+                         {"enabled": False, "template": None,
+                          "coord": None, "max_taps": 1})
 
     def test_example_configs_load(self):
         for name in ("example-fixed-slot.json", "example-np-aware.json"):
@@ -38,6 +41,9 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg["pre_attack_settle_ms"], 1000)
             self.assertEqual(cfg["post_card_timeout_ms"], 45000)
             self.assertEqual(cfg["render_wait_ms"], 800)
+            self.assertEqual(cfg["results_dismiss"],
+                             {"enabled": False, "template": None,
+                              "coord": None, "max_taps": 1})
             if name == "example-np-aware.json":
                 self.assertEqual(cfg["mode"], "np-aware")
                 self.assertTrue(cfg["np"]["enabled"])
@@ -88,6 +94,12 @@ class ConfigTests(unittest.TestCase):
             (dict(base, pre_attack_settle_ms=True), "pre_attack_settle_ms"),
             (dict(base, post_card_timeout_ms=-1), "post_card_timeout_ms"),
             (dict(base, post_card_timeout_ms=True), "post_card_timeout_ms"),
+            (dict(base, results_dismiss={"enabled": 1}), "results_dismiss.enabled"),
+            (dict(base, results_dismiss={"coord": [2000, 10]}), "results_dismiss.coord"),
+            (dict(base, results_dismiss={"coord": "x"}), "results_dismiss.coord"),
+            (dict(base, results_dismiss={"enabled": True}), "results_dismiss.coord"),
+            (dict(base, results_dismiss={"max_taps": -1}), "results_dismiss.max_taps"),
+            (dict(base, results_dismiss={"template": 5}), "results_dismiss.template"),
             (dict(base, templates_dir=5), "templates_dir"),
         ]
         for document, needle in cases:

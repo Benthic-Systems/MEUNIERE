@@ -52,6 +52,15 @@ gauge has read up to 54.94. Only `fixed-slot` may run live.
 8. Stop on `--max-steps`, on policy completion (an action with no taps),
    or on PARK.
 
+When an optional results-display template is configured, the chain-bonus
+results screen is classified as its own `RESULTS_DISPLAY` state - never as
+card selection and never as attack-ready. The step then takes at most one
+configured, allowlisted dismissal tap (hard-capped by
+`results_dismiss.max_taps` per run) and continues, or parks when dismissal
+is unconfigured or the cap is reached. The template and the dismissal
+coordinate are UNVALIDATED: the recorded center-tap attempts did not clear
+that display, and no coordinate has been proven to.
+
 An unrecognised frame produces a PARK record with the frame hash and zero
 taps. A tap coordinate outside the allowlist also parks instead of
 tapping. Exit codes: 0 clean stop (including PARK), 1 transport or
@@ -110,6 +119,12 @@ The post-card state-polling wait and Attack bridge are also offline-only:
 they are covered by mocked tests with a scripted detector. They do not
 close item (B), do not prove the bridge can ever fire on a real guest, and
 do not authorize live execution.
+
+The results-display state and dismissal handling are likewise offline-only:
+the template mechanism is tested with a synthetic template, but the real
+candidate template is UNVALIDATED across sessions (it scored 0.73-0.78 on
+the prior failure frames) and no dismissal coordinate has been verified to
+clear the display. Item (B) remains PARKED.
 
 ## Tests
 

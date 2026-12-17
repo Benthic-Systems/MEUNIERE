@@ -68,7 +68,8 @@ def cmd_dryrun(args):
     decisions_dir = out_dir / "decisions"
     decisions_dir.mkdir(parents=True, exist_ok=True)
     audit_path = out_dir / "audit.jsonl"
-    detector = Detector(templates, cfg["thresholds"])
+    detector = Detector(templates, cfg["thresholds"],
+                        results_template=cfg["results_dismiss"]["template"])
     transport = DryRunTransport(frames)
     with AuditLog(str(audit_path), dry_run=True) as audit_log:
         driver = Driver(cfg, transport, detector, audit_log,
@@ -119,7 +120,8 @@ def cmd_live(args):
     audit_path = out_dir / "audit.jsonl"
 
     try:
-        detector = Detector(templates, cfg["thresholds"])
+        detector = Detector(templates, cfg["thresholds"],
+                            results_template=cfg["results_dismiss"]["template"])
         transport = AdbTransport(cfg["consent"])
     except (TransportRefused, DetectionError) as exc:
         print("REFUSED: " + str(exc), file=sys.stderr)

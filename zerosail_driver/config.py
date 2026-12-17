@@ -38,6 +38,12 @@ DEFAULT_CONFIG = {
     },
     "consent": {"live_taps": False, "live_serial": None},
     "park_on_unknown": True,
+    "results_dismiss": {
+        "enabled": False,
+        "template": None,
+        "coord": None,
+        "max_taps": 1,
+    },
     "tap_delay_ms": 200,
     "pre_attack_settle_ms": 1000,
     "post_card_timeout_ms": 45000,
@@ -186,6 +192,20 @@ def _check(cfg):
 
     if cfg["park_on_unknown"] is not True:
         errors.append("park_on_unknown: must be true (v1 has no override)")
+
+    dismiss = cfg["results_dismiss"]
+    if not isinstance(dismiss["enabled"], bool):
+        errors.append("results_dismiss.enabled: expected a boolean")
+    if dismiss["template"] is not None and not isinstance(dismiss["template"], str):
+        errors.append("results_dismiss.template: expected null or a path string")
+    if dismiss["coord"] is not None and (
+            not _is_point(dismiss["coord"]) or not _in_bounds(dismiss["coord"])):
+        errors.append("results_dismiss.coord: expected null or an in-bounds point")
+    if dismiss["enabled"] and dismiss["coord"] is None:
+        errors.append(
+            "results_dismiss.coord: required when results_dismiss.enabled is true")
+    if not _is_int(dismiss["max_taps"]) or dismiss["max_taps"] < 0:
+        errors.append("results_dismiss.max_taps: expected an integer >= 0")
 
     if not _is_int(cfg["tap_delay_ms"]) or cfg["tap_delay_ms"] < 0:
         errors.append("tap_delay_ms: expected an integer >= 0")

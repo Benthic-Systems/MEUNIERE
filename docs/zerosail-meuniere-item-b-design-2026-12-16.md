@@ -10,9 +10,14 @@ Update 2026-12-17 (offline only): the state-polling wait and Attack bridge
 mechanism from item 2/4 below is now implemented in `live.py` (bounded
 poll after the last card tap; the Attack tap is sent only on a strict
 ATTACK_READY detection, otherwise the step parks) with mocked tests. The
-results-display state (1) and the dismissal action (3) are still NOT
-implemented, the mechanism is unvalidated against a guest, and item (B)
-remains PARKED. No VM or adb was used for this update.
+results-display state (1) now also exists as an optional, template-gated
+`RESULTS_DISPLAY` state that is never card-selection or attack-ready, and
+the dismissal action (3) is implemented as a config-gated, allowlisted,
+capped tap (`results_dismiss`) - but the real template and any dismissal
+coordinate remain UNVALIDATED (the candidate template did not match the
+prior failure frames across sessions; the recorded center taps did not
+clear the display). The mechanism is unvalidated against a guest and item
+(B) remains PARKED. No VM or adb was used for this update.
 
 ## Problem recap (from zerosail-meuniere-turn-dismiss-retest-2026-12-16.md)
 

@@ -25,6 +25,7 @@ from .constants import NATIVE_HEIGHT, NATIVE_WIDTH
 
 STATE_CARD_SELECTION = "CARD_SELECTION"
 STATE_ATTACK_READY = "ATTACK_READY"
+STATE_RESULTS_DISPLAY = "RESULTS_DISPLAY"
 STATE_UNKNOWN = "UNKNOWN"
 
 CARD_SLOTS = 5
@@ -107,14 +108,18 @@ class FrameState:
     cards: list
     np_gauge_means: list
     np_available: list
+    results: Match = None
 
     def scores_json(self):
-        return {
+        scores = {
             "attack": self.attack.to_json(),
             "cards": [card.to_json() for card in self.cards],
             "np_gauge_means": [round(v, 3) for v in self.np_gauge_means],
             "np_available": list(self.np_available),
         }
+        if self.results is not None:
+            scores["results"] = self.results.to_json()
+        return scores
 
 
 class TemplateSet:
@@ -150,10 +155,17 @@ class TemplateSet:
 class Detector:
     """Template detector over one 1024x768 frame."""
 
-    def __init__(self, templates_dir, thresholds):
+    def __init__(self, templates_dir, thresholds, results_template=None):
         self.templates = TemplateSet(templates_dir)
         self.compare = float(thresholds["compare"])
         self.select = float(thresholds["select"])
+        self.results_template = None
+        if results_template is not None:
+            image = cv2.imread(results_template, cv2.IMREAD_COLOR)
+            if image is None:
+                raise DetectionError(
+                    "cannot read results template %r" % results_template)
+            self.results_template = np.ascontiguousarray(image)
 
     def _loc(self, image, name, rect):
         x1, y1, x2, y2 = rect
@@ -201,13 +213,29 @@ class Detector:
         np_available = [mean > float(np_charge_threshold) for mean in gauge_means]
 
         n_colors = sum(1 for card in cards if card.color)
+
+        results = None
+        if self.results_template is not None:
+            matched = cv2.matchTemplate(image, self.results_template,
+                                        cv2.TM_SQDIFF_NORMED)
+            min_val, _, min_loc, _ = cv2.minMaxLoc(matched)
+            results = Match(float(min_val), min_loc[0], min_loc[1])
+
+        # Order matters: a 5/5 card screen is never the results display, and a
+        # results display must never be classified ATTACK_READY (the bridge
+        # would then tap Attack on it).  The results template is optional and
+        # UNVALIDATED across sessions; without it the state can never appear.
         if n_colors == CARD_SLOTS:
             state = STATE_CARD_SELECTION
+        elif results is not None and results.score < self.compare:
+            state = STATE_RESULTS_DISPLAY
         elif attack_present and n_colors == 0:
             state = STATE_ATTACK_READY
         else:
             state = STATE_UNKNOWN
         detail = "attack=%.6f present=%s colors=%d/5" % (
             attack.score, str(attack_present).lower(), n_colors)
+        if results is not None:
+            detail += " results=%.6f" % results.score
         return FrameState(state, detail, attack, attack_present, cards,
-                          gauge_means, np_available)
+                          gauge_means, np_available, results)

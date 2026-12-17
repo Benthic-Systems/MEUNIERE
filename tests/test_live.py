@@ -418,6 +418,43 @@ class LiveRunTests(unittest.TestCase):
             self.assertEqual(record["post_card_wait"]["last_state"],
                              "CARD_SELECTION")
 
+    def test_results_display_parks_when_dismissal_unconfigured(self):
+        fake = FakeAdb()
+        detector = SequenceDetector([_State("RESULTS_DISPLAY")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(fake.tap_calls(), [])
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertIn("results display", record["action"]["reason"])
+
+    def test_results_display_dismisses_once_then_honours_cap(self):
+        fake = FakeAdb()
+        detector = SequenceDetector([_State("RESULTS_DISPLAY")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(
+                tmp, consent=CONSENT, render_wait_ms=0,
+                results_dismiss={"enabled": True, "coord": [512, 384],
+                                 "max_taps": 1})
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path, ["--max-steps", "2"])
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual([call[-2:] for call in fake.tap_calls()],
+                             [["512", "384"]])
+            records = _read_audit(out_dir)
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records[0]["action"]["type"], "dismiss")
+            self.assertFalse(records[0]["action"]["park"])
+            self.assertTrue(records[1]["action"]["park"])
+            self.assertIn("limit", records[1]["action"]["reason"])
+
     def test_park_on_unknown_emits_zero_taps(self):
         fake = FakeAdb()
         state = _State("UNKNOWN")
@@ -561,6 +598,19 @@ class PolicyAttackLastTests(unittest.TestCase):
         self.assertFalse(action.park)
         self.assertEqual(len(action.taps), 4)
         self.assertEqual(action.taps[-1], tuple(cfg["cards"]["attack_coord"]))
+
+    def test_results_display_policy_parks_or_dismisses(self):
+        state = _State("RESULTS_DISPLAY")
+        cfg = config_module.default_config()
+        action = policy.decide(state, cfg, 1)
+        self.assertTrue(action.park)
+        self.assertEqual(action.taps, ())
+        cfg["results_dismiss"] = {"enabled": True, "template": None,
+                                  "coord": [512, 384], "max_taps": 1}
+        action = policy.decide(state, cfg, 1)
+        self.assertFalse(action.park)
+        self.assertEqual(action.kind, "dismiss")
+        self.assertEqual(action.taps, ((512, 384),))
 
 
 class NoLiveDuringDryRunOrSelftestTests(unittest.TestCase):
