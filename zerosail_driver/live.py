@@ -13,8 +13,11 @@ strict:
 * Every tap must be one of the configured card slots, the Attack button or
   the NP card coordinate.  Anything else parks instead of tapping.
 * An unrecognised frame parks with the frame hash and zero taps.
-* Taps are rate limited by ``tap_delay_ms``; after a tap sequence the
-  session waits ``render_wait_ms`` for the next screen to render.
+* Taps are paced in three stages: ``tap_delay_ms`` between consecutive
+  card taps, ``pre_attack_settle_ms`` immediately before the Attack tap,
+  and ``render_wait_ms`` after the tap sequence for the next screen to
+  render.  A tap sequence whose final tap is not the configured Attack
+  coordinate parks with zero taps.
 
 Nothing here reads account files, credentials or save contents.
 """
@@ -132,17 +135,38 @@ class LiveSession:
             else:
                 action = decide(state, self.config, wave)
 
+            attack_coord = tuple(self.config["cards"]["attack_coord"])
             if not action.park:
                 rogue = [tap for tap in action.taps if tap not in self.allowed]
                 if rogue:
                     action = park_action(
                         "refusing taps outside the configured card/attack "
                         "coordinates: %r" % (rogue,))
+                elif action.taps and tuple(action.taps[-1]) != attack_coord:
+                    action = park_action(
+                        "refusing a tap sequence that does not end with the "
+                        "configured Attack coordinate %r: last tap %r"
+                        % (attack_coord, tuple(action.taps[-1])))
 
-            for x, y in action.taps:
+            # Pacing is keyed to the Attack coordinate, not to tap position:
+            # consecutive taps are paced by tap_delay_ms and the tap
+            # immediately before Attack is paced by pre_attack_settle_ms.
+            # A sequence only executes when its final tap is Attack (checked
+            # above), so a future policy change cannot silently misplace the
+            # settle - it parks instead.  Nothing sleeps after Attack itself;
+            # render_wait_ms covers the next screen.
+            taps = list(action.taps)
+            for index, (x, y) in enumerate(taps):
                 self.transport.tap(x, y)
-                if self.config["tap_delay_ms"]:
-                    self._sleep(self.config["tap_delay_ms"] / 1000.0)
+                if index == len(taps) - 1:
+                    break
+                next_tap = tuple(taps[index + 1])
+                if index == len(taps) - 2 and next_tap == attack_coord:
+                    delay_ms = self.config["pre_attack_settle_ms"]
+                else:
+                    delay_ms = self.config["tap_delay_ms"]
+                if delay_ms:
+                    self._sleep(delay_ms / 1000.0)
 
             self.audit.write(decision_record(
                 seq=seq, mode=self.config["mode"],
@@ -153,6 +177,7 @@ class LiveSession:
                     "device": self.transport.serial,
                     "render_wait_ms": self.config["render_wait_ms"],
                     "tap_delay_ms": self.config["tap_delay_ms"],
+                    "pre_attack_settle_ms": self.config["pre_attack_settle_ms"],
                 }))
 
             if self.frames_out is not None:

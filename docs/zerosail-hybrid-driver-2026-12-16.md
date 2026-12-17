@@ -97,7 +97,8 @@ Config fields (schema in `config/schema.json`, validator in
 (default (915,590)), `wave.source` (`static`, `filename`,
 `increment_after_attack`), `np.servant_slot`, `np.wave`, `np.card_coord`,
 `np.charge_threshold`, `consent.live_taps`, `consent.live_serial`,
-`park_on_unknown` (must be true), `tap_delay_ms`, `templates_dir` and
+`park_on_unknown` (must be true), `tap_delay_ms`, `pre_attack_settle_ms`,
+`render_wait_ms`, `templates_dir` and
 `thresholds.compare` / `thresholds.select`.
 
 ### 2.4 Audit logging

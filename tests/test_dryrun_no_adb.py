@@ -3,6 +3,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -50,10 +51,12 @@ class NoAdbTests(unittest.TestCase):
                     mock.patch.object(subprocess, "Popen", _forbidden), \
                     mock.patch.object(subprocess, "call", _forbidden), \
                     mock.patch.object(os, "system", _forbidden), \
-                    mock.patch.object(AdbTransport, "__init__", _forbidden):
+                    mock.patch.object(AdbTransport, "__init__", _forbidden), \
+                    mock.patch.object(time, "sleep") as sleep_mock:
                 with AuditLog(audit_path, dry_run=True) as audit_log:
                     result = Driver(config_module.default_config(), transport,
                                     self.detector, audit_log).run()
+            sleep_mock.assert_not_called()
             self.assertEqual(result.frames_processed, len(frames))
             self.assertEqual(len(transport.recorded_taps), expected_taps)
             with open(audit_path, "r", encoding="ascii") as handle:
