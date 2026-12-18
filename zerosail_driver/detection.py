@@ -32,6 +32,12 @@ CARD_SLOTS = 5
 COLOURS = ("Arts", "Quick", "Buster")
 TEMPLATE_NAMES = ("attack", "arts", "quick", "buster", "weak", "resist")
 
+
+def partial_color_note(n_colors, total=CARD_SLOTS):
+    """Status note for a frame that is not a full card selection but has
+    some (but not all) face-card slots positively selected."""
+    return "color matches: %d/%d" % (n_colors, total)
+
 # Full frame: the attack template is native, specific and small.
 ATTACK_RECT = (0, 0, NATIVE_WIDTH, NATIVE_HEIGHT)
 
@@ -99,6 +105,31 @@ class CardDetection:
         }
 
 
+def _jsonable_marks(marks):
+    """Best-effort JSON-safe rendering of one marker observation.
+
+    Valid observations are collections of ints and stay sorted ints.  Any
+    other value (None, a bare int, a bool, a string, mixed types) is
+    rendered as text so the audit writer cannot raise.
+    """
+    if isinstance(marks, (str, bytes)):
+        return repr(marks)
+    try:
+        values = list(marks)
+    except TypeError:
+        return repr(marks)
+    out = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            out.append(repr(value))
+        else:
+            out.append(value)
+    try:
+        return sorted(out)
+    except TypeError:
+        return [str(value) for value in out]
+
+
 @dataclass
 class FrameState:
     state: str
@@ -109,6 +140,11 @@ class FrameState:
     np_gauge_means: list
     np_available: list
     results: Match = None
+    # Post-pick marker observations (slot -> marker numbers).  No visual
+    # source exists yet: detect() never fills this in, so it stays None
+    # unless a caller injects explicit offline fixtures.  None means
+    # unreadable and must fail closed in the policy gate.
+    marker_picks: dict = None
 
     def scores_json(self):
         scores = {
@@ -119,6 +155,16 @@ class FrameState:
         }
         if self.results is not None:
             scores["results"] = self.results.to_json()
+        if self.marker_picks is not None:
+            # Marker observations are usually None (no visual source), but
+            # offline fixtures may inject malformed values.  Auditing must
+            # never crash on them: park-on-unknown must stay fail-closed.
+            if isinstance(self.marker_picks, dict):
+                scores["marker_picks"] = {
+                    str(slot): _jsonable_marks(marks)
+                    for slot, marks in self.marker_picks.items()}
+            else:
+                scores["marker_picks"] = repr(self.marker_picks)
         return scores
 
 
@@ -248,5 +294,7 @@ class Detector:
             attack.score, str(attack_present).lower(), n_colors)
         if results is not None:
             detail += " results=%.6f" % results.score
+        if state == STATE_UNKNOWN and 0 < n_colors < CARD_SLOTS:
+            detail = partial_color_note(n_colors) + "; " + detail
         return FrameState(state, detail, attack, attack_present, cards,
                           gauge_means, np_available, results)

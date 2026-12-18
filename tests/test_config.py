@@ -28,6 +28,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["pre_attack_settle_ms"], 1000)
         self.assertEqual(cfg["post_card_timeout_ms"], 45000)
         self.assertEqual(cfg["render_wait_ms"], 800)
+        self.assertEqual(cfg["adb_timeout_ms"], 30000)
         self.assertEqual(cfg["results_dismiss"],
                          {"enabled": False, "template": None,
                           "coord": None, "max_taps": 1})
@@ -94,6 +95,10 @@ class ConfigTests(unittest.TestCase):
             (dict(base, pre_attack_settle_ms=True), "pre_attack_settle_ms"),
             (dict(base, post_card_timeout_ms=-1), "post_card_timeout_ms"),
             (dict(base, post_card_timeout_ms=True), "post_card_timeout_ms"),
+            (dict(base, adb_timeout_ms=0), "adb_timeout_ms"),
+            (dict(base, adb_timeout_ms=-1), "adb_timeout_ms"),
+            (dict(base, adb_timeout_ms=True), "adb_timeout_ms"),
+            (dict(base, adb_timeout_ms="30000"), "adb_timeout_ms"),
             (dict(base, results_dismiss={"enabled": 1}), "results_dismiss.enabled"),
             (dict(base, results_dismiss={"coord": [2000, 10]}), "results_dismiss.coord"),
             (dict(base, results_dismiss={"coord": "x"}), "results_dismiss.coord"),

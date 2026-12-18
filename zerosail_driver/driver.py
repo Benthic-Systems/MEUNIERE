@@ -101,10 +101,13 @@ class Driver:
                 result.park_reason = action.reason
                 break
             if action.taps and action.kind != "dismiss":
-                # A dismissal is not an attack: no turn/wave bookkeeping,
-                # matching the live session.
-                self.waves.note_attack()
-                turn += 1
+                # A dismissal is not an attack, and a turn counts only
+                # once the Attack tap has actually been emitted as the
+                # final tap of the sequence.
+                if tuple(action.taps[-1]) == tuple(
+                        self.config["cards"]["attack_coord"]):
+                    self.waves.note_attack()
+                    turn += 1
         return result
 
     def _save_decision(self, frame, state, action, seq):

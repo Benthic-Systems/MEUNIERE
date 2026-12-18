@@ -23,7 +23,8 @@ import numpy as np
 
 from zerosail_driver import cli, config as config_module, policy
 from zerosail_driver.constants import ADB_PATH, PINNED_SERIAL
-from zerosail_driver.transport import AdbTransport, TransportError
+from zerosail_driver.transport import (
+    AdbTransport, Frame, FramesExhausted, TransportError)
 
 CONSENT = {"live_taps": True, "live_serial": PINNED_SERIAL}
 DEVICES_OUT = ("List of devices attached\n"
@@ -50,11 +51,13 @@ class FakeAdb:
 
     def __init__(self, devices_out=DEVICES_OUT):
         self.calls = []
+        self.kwargs = []
         self.devices_out = devices_out
 
     def __call__(self, argv, **kwargs):
         argv = list(argv)
         self.calls.append(argv)
+        self.kwargs.append(dict(kwargs))
         if argv[0] != ADB_PATH:
             raise AssertionError("wrong adb executable: %r" % (argv,))
         args = argv[1:]
@@ -70,6 +73,78 @@ class FakeAdb:
 
     def tap_calls(self):
         return [call for call in self.calls if "tap" in call]
+
+
+class TimeoutOnTapAdb(FakeAdb):
+    """Raises subprocess.TimeoutExpired when one tap coordinate is sent."""
+
+    def __init__(self, timeout_at):
+        super().__init__()
+        self.timeout_at = tuple(str(value) for value in timeout_at)
+
+    def __call__(self, argv, **kwargs):
+        argv = list(argv)
+        if (len(argv) >= 8 and argv[4:6] == ["input", "tap"]
+                and tuple(argv[6:8]) == self.timeout_at):
+            self.calls.append(argv)
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return super().__call__(argv, **kwargs)
+
+
+class TimeoutOnScreencapAdb(FakeAdb):
+    """Raises subprocess.TimeoutExpired on the Nth screencap."""
+
+    def __init__(self, fail_on):
+        super().__init__()
+        self.fail_on = fail_on
+        self.screencaps = 0
+
+    def __call__(self, argv, **kwargs):
+        argv = list(argv)
+        if argv[1:] == ["-s", PINNED_SERIAL, "exec-out", "screencap", "-p"]:
+            self.screencaps += 1
+            if self.screencaps == self.fail_on:
+                self.calls.append(argv)
+                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return super().__call__(argv, **kwargs)
+
+
+class TimeoutOnConnectAdb(FakeAdb):
+    """Raises subprocess.TimeoutExpired for the adb connect call."""
+
+    def __call__(self, argv, **kwargs):
+        argv = list(argv)
+        if argv[1:3] == ["connect", PINNED_SERIAL]:
+            self.calls.append(argv)
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return super().__call__(argv, **kwargs)
+
+
+class ExhaustingTransport:
+    """Transport stand-in whose second screencap runs out of replay frames."""
+
+    is_dry_run = False
+    serial = PINNED_SERIAL
+
+    def __init__(self):
+        self.screencaps = 0
+        self.taps = []
+
+    def connect(self):
+        pass
+
+    def screencap(self):
+        self.screencaps += 1
+        if self.screencaps >= 2:
+            raise FramesExhausted("no recorded frames left")
+        return Frame(np.zeros((768, 1024, 3), np.uint8), "fake://screen",
+                     "a" * 64)
+
+    def tap(self, x, y):
+        self.taps.append((int(x), int(y)))
+
+    def pull(self, remote, local, expected_sha256=None):
+        raise AssertionError("pull is not used")
 
 
 def _forbidden(*args, **kwargs):
@@ -394,6 +469,17 @@ class LiveRunTests(unittest.TestCase):
     def test_post_card_poll_timeout_parks_after_cards(self):
         fake = FakeAdb()
         detector = SequenceDetector([_State("CARD_SELECTION")])
+        # Virtual monotonic clock advanced only by the mocked sleep: the
+        # post-card wait now runs on a wall-time deadline, so a no-op sleep
+        # mock alone would never expire it.
+        clock = [0.0]
+
+        def fake_sleep(seconds):
+            clock[0] += seconds
+
+        def fake_monotonic():
+            return clock[0]
+
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_config(tmp, consent=CONSENT,
                                  tap_delay_ms=200, pre_attack_settle_ms=1000,
@@ -401,22 +487,148 @@ class LiveRunTests(unittest.TestCase):
             with mock.patch.object(subprocess, "run", fake), \
                     mock.patch("zerosail_driver.cli.Detector",
                                return_value=detector), \
-                    mock.patch.object(time, "sleep") as sleep_mock:
+                    mock.patch.object(time, "sleep",
+                                      side_effect=fake_sleep) as sleep_mock, \
+                    mock.patch.object(time, "monotonic",
+                                      side_effect=fake_monotonic):
                 code, out_dir, _, stderr = _run_live(path)
             self.assertEqual(code, 0, stderr)
             tapped = [call[-2:] for call in fake.tap_calls()]
             self.assertEqual(tapped, [["130", "520"], ["320", "520"],
                                       ["510", "520"]])
-            self.assertEqual([call.args[0] for call in sleep_mock.call_args_list],
-                             [0.2, 0.2, 1.0, 0.8])
+            # The final poll sleep is clipped to the remaining budget
+            # (1600 - 1000 settle = 600 ms) instead of a full 800 ms.
+            sleeps = [call.args[0] for call in sleep_mock.call_args_list]
+            self.assertEqual(len(sleeps), 4)
+            for actual, expected in zip(sleeps, [0.2, 0.2, 1.0, 0.6]):
+                self.assertAlmostEqual(actual, expected, places=9)
             record = _read_audit(out_dir)[0]
             self.assertTrue(record["action"]["park"])
             self.assertEqual(record["action"]["taps"],
                              [[130, 520], [320, 520], [510, 520]])
             self.assertIn("post-card wait", record["action"]["reason"])
-            self.assertEqual(record["post_card_wait"]["polls"], 2)
+            self.assertEqual(record["post_card_wait"]["polls"], 1)
+            self.assertEqual(record["post_card_wait"]["elapsed_ms"], 1600)
             self.assertEqual(record["post_card_wait"]["last_state"],
                              "CARD_SELECTION")
+
+    def test_adb_calls_are_bounded_by_the_configured_timeout(self):
+        fake = FakeAdb()
+        detector = StubDetector(_State("UNKNOWN"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0,
+                                 adb_timeout_ms=1234)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, _, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            self.assertTrue(fake.kwargs)
+            for kwargs in fake.kwargs:
+                self.assertEqual(kwargs["timeout"], 1.234)
+
+    def test_screencap_timeout_parks_without_attack(self):
+        # The poll's screencap times out: the step parks with the cards
+        # already sent once and Attack is never dispatched.
+        fake = TimeoutOnScreencapAdb(fail_on=2)
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertIn("transport error", record["action"]["reason"])
+            self.assertIn("timed out",
+                          record["post_card_wait"]["transport_error"])
+            self.assertEqual(record["action"]["taps"],
+                             [[130, 520], [320, 520], [510, 520]])
+            self.assertNotIn(["915", "590"],
+                             [call[-2:] for call in fake.tap_calls()])
+
+    def test_card_tap_timeout_parks_without_attack(self):
+        # The second card tap times out: the step parks, recording the
+        # attempted taps, and Attack is never dispatched.
+        fake = TimeoutOnTapAdb((320, 520))
+        detector = SequenceDetector([_State("CARD_SELECTION")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, tap_delay_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertIn("transport failure", record["action"]["reason"])
+            # Attempted taps: the timed-out one has an unknown outcome.
+            self.assertEqual(record["action"]["taps"],
+                             [[130, 520], [320, 520]])
+            self.assertEqual(
+                [call for call in fake.calls if call[-2:] == ["915", "590"]],
+                [])
+
+    def test_attack_tap_timeout_parks_without_repeating_attack(self):
+        # The Attack tap itself times out: park, record it as attempted,
+        # and never dispatch a second Attack.
+        fake = TimeoutOnTapAdb((915, 590))
+        detector = SequenceDetector([_State("CARD_SELECTION"),
+                                     _State("ATTACK_READY")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, tap_delay_ms=0)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 0, stderr)
+            record = _read_audit(out_dir)[0]
+            self.assertTrue(record["action"]["park"])
+            self.assertIn("transport failure", record["action"]["reason"])
+            attack_calls = [call for call in fake.calls
+                            if call[-2:] == ["915", "590"]]
+            self.assertEqual(len(attack_calls), 1)
+            self.assertEqual(record["action"]["taps"][-1], [915, 590])
+
+    def test_replay_exhaustion_during_poll_exits_with_error(self):
+        # Exhausted replay frames are a broken fixture, not a device
+        # condition: the run exits 1 with an error instead of parking.
+        transport = ExhaustingTransport()
+        detector = SequenceDetector([_State("CARD_SELECTION")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT, render_wait_ms=0)
+            with mock.patch("zerosail_driver.cli.AdbTransport",
+                            return_value=transport), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 1)
+            self.assertIn("ERROR:", stderr)
+            self.assertIn("no recorded frames left", stderr)
+            self.assertEqual(transport.taps,
+                             [(130, 520), (320, 520), (510, 520)])
+            self.assertEqual(_read_audit(out_dir), [])
+
+    def test_connect_timeout_exits_with_error_code(self):
+        # A timeout OUTSIDE the parking handler (during connect, before any
+        # step) is a clean CLI error: exit 1, message on stderr, zero taps
+        # and no audit records.
+        fake = TimeoutOnConnectAdb()
+        detector = SequenceDetector([_State("CARD_SELECTION")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT)
+            with mock.patch.object(subprocess, "run", fake), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 1)
+            self.assertIn("ERROR:", stderr)
+            self.assertIn("timed out", stderr)
+            self.assertEqual(fake.tap_calls(), [])
+            self.assertEqual(_read_audit(out_dir), [])
 
     def test_results_display_parks_when_dismissal_unconfigured(self):
         fake = FakeAdb()
