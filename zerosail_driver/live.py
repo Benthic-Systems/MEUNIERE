@@ -16,8 +16,9 @@ strict:
 * Card taps are paced by ``tap_delay_ms`` and sent at most once.  The
   Attack tap is bridged: after the last card tap the session waits
   ``pre_attack_settle_ms``, polls (screencap + detect) every
-  ``render_wait_ms``, bounded by ``post_card_timeout_ms``, until the screen
-  is strictly ATTACK_READY, taps Attack only then, and afterwards waits
+  ``render_wait_ms``, bounded by a ``post_card_timeout_ms`` monotonic
+  deadline that includes the settle and the processing time, until the
+  screen is strictly ATTACK_READY, taps Attack only then, and afterwards waits
   ``render_wait_ms`` for the next screen.  A tap sequence whose final tap
   is not the configured Attack coordinate parks with zero taps.
 * When ``marker_confirm.enabled`` is set, the same poll additionally
@@ -52,6 +53,7 @@ from .audit import decision_record
 from .constants import PINNED_SERIAL
 from .detection import STATE_ATTACK_READY, STATE_UNKNOWN
 from .policy import Action, WaveError, WaveTracker, decide, park_action
+from .transport import FramesExhausted, TransportError
 
 
 class LiveRefused(RuntimeError):
@@ -119,12 +121,17 @@ class LiveResult:
         }
 
 
+def _elapsed_ms(seconds):
+    """Whole milliseconds (rounded) for honest audit reporting."""
+    return int(round(seconds * 1000.0))
+
+
 class LiveSession:
     """Capture, detect, decide, tap, wait, audit - with hard stop rails."""
 
     def __init__(self, config, transport, detector, audit_log,
                  frames_out=None, max_steps=1, sleep=None,
-                 marker_detector=None):
+                 marker_detector=None, clock=None):
         if max_steps is not None and max_steps < 1:
             raise ValueError("max_steps must be >= 1")
         self.config = config
@@ -134,6 +141,13 @@ class LiveSession:
         self.frames_out = Path(frames_out) if frames_out else None
         self.max_steps = max_steps
         self._sleep = sleep if sleep is not None else time.sleep
+        # Monotonic clock for wall-time deadlines.  Injectable so the
+        # offline tests can advance time deterministically with a fake
+        # clock instead of actually waiting.
+        self._clock = clock if clock is not None else time.monotonic
+        # Absolute monotonic deadline of the last post-card wait; the
+        # Attack dispatch re-checks it immediately before tapping.
+        self._poll_deadline = None
         self.marker_detector = marker_detector
         self.waves = WaveTracker(config["wave"])
         self.allowed = allowed_tap_points(config)
@@ -205,25 +219,56 @@ class LiveSession:
                         self.transport.tap(x, y)
                     self._dismissals += 1
             elif len(taps) >= 2:
-                for index, (x, y) in enumerate(taps[:-1]):
-                    self.transport.tap(x, y)
-                    if index < len(taps) - 2 and self.config["tap_delay_ms"]:
-                        self._sleep(self.config["tap_delay_ms"] / 1000.0)
-                ready, poll_info = self._await_attack_ready(marker_baseline)
-                if ready:
-                    self.transport.tap(*taps[-1])
-                else:
-                    reason = (
-                        "post-card wait: Attack not confirmed within %d ms "
-                        "(polls %d, last state %r)"
-                        % (self.config["post_card_timeout_ms"],
-                           poll_info["polls"], poll_info["last_state"]))
-                    if poll_info.get("marker_required"):
-                        reason += (", marker verdict %r, verified %r"
-                                   % (poll_info["marker_verdict"],
-                                      poll_info["marker_verified"]))
+                attempted = []
+                try:
+                    for index, (x, y) in enumerate(taps[:-1]):
+                        attempted.append((x, y))
+                        self.transport.tap(x, y)
+                        if index < len(taps) - 2 and self.config["tap_delay_ms"]:
+                            self._sleep(self.config["tap_delay_ms"] / 1000.0)
+                    ready, poll_info = self._await_attack_ready(marker_baseline)
+                    # Final gate immediately before dispatching the Attack
+                    # bridge: the poll returns ready only while in budget, but
+                    # the deadline can expire in between, and no Attack may be
+                    # sent once it has.
+                    if ready and self._deadline_expired():
+                        ready = False
+                        poll_info["expired"] = True
+                        poll_info["expired_before_attack"] = True
+                    if ready:
+                        attempted.append(tuple(taps[-1]))
+                        self.transport.tap(*taps[-1])
+                except FramesExhausted:
+                    # Broken replay input, not a device condition: keep it
+                    # visible as a failure instead of parking it.
+                    raise
+                except TransportError as exc:
+                    # adb failed or timed out mid-sequence: never continue to
+                    # (another) Attack.  Park with what was attempted; a
+                    # timed-out tap has an unknown outcome, which the reason
+                    # states.
                     action = Action(
-                        "tap_sequence", taps[:-1], reason, park=True)
+                        "tap_sequence", attempted,
+                        "transport failure after %d attempted tap(s): %s"
+                        % (len(attempted), exc), park=True)
+                else:
+                    if not ready:
+                        reason = (
+                            "post-card wait: Attack not confirmed within %d ms "
+                            "(polls %d, last state %r)"
+                            % (self.config["post_card_timeout_ms"],
+                               poll_info["polls"], poll_info["last_state"]))
+                        if poll_info.get("expired_before_attack"):
+                            reason += ", deadline expired before Attack dispatch"
+                        if poll_info.get("transport_error"):
+                            reason += (", transport error: %s"
+                                       % poll_info["transport_error"])
+                        if poll_info.get("marker_required"):
+                            reason += (", marker verdict %r, verified %r"
+                                       % (poll_info["marker_verdict"],
+                                          poll_info["marker_verified"]))
+                        action = Action(
+                            "tap_sequence", taps[:-1], reason, park=True)
             else:
                 # Degenerate single-tap sequence (no policy produces one):
                 # send it as-is with no settle, as before.
@@ -292,14 +337,30 @@ class LiveSession:
             return None
         return marker_detect.guard_picks(observation, frame)
 
+    def _deadline_expired(self):
+        """True once the post-card budget of the last wait is spent."""
+        return (self._poll_deadline is not None
+                and self._clock() >= self._poll_deadline)
+
     def _await_attack_ready(self, marker_baseline=None):
         """Bounded state-polling wait after the final card tap.
 
         Waits ``pre_attack_settle_ms`` once, then polls (screencap + detect)
         every ``render_wait_ms`` until the screen is strictly
-        ``ATTACK_READY`` or ``post_card_timeout_ms`` has elapsed.  Never
-        taps: the caller sends the Attack bridge tap only on True.  A zero
-        poll interval degenerates to a single poll.
+        ``ATTACK_READY`` or the ``post_card_timeout_ms`` deadline expires.
+        The deadline is measured on the monotonic clock, so the settle
+        sleep, the screencap/detect processing time and the marker checks
+        all count against it (a sleep-counting version could wait far
+        longer than configured).  Sleeps are clipped to the remaining
+        budget and the deadline is enforced at three points: before every
+        poll (the first one included - a settle may consume the whole
+        budget), after detection and marker checks (a poll that finishes
+        at or past the deadline is rejected even if it says
+        ATTACK_READY), and again by the caller immediately before the
+        Attack bridge tap.  An already-started transport call cannot be
+        preempted, so the last poll may overrun; its result is then
+        rejected.  Never taps: the caller sends the Attack bridge tap only
+        on True.  A zero poll interval degenerates to a single poll.
 
         When ``marker_confirm.enabled`` is set, Attack additionally requires
         a verified fresh 1st/2nd/3rd badge match somewhere in this poll
@@ -324,18 +385,40 @@ class LiveSession:
             "marker_rejections": [],
         }
         verified = False
-        elapsed = 0
+        start = self._clock()
+        deadline = start + timeout_ms / 1000.0
+        self._poll_deadline = deadline
         initial_ms = self.config["pre_attack_settle_ms"]
         if initial_ms:
-            self._sleep(initial_ms / 1000.0)
-            elapsed += initial_ms
+            remaining = deadline - self._clock()
+            settle = max(0.0, min(initial_ms / 1000.0, remaining))
+            if settle:
+                self._sleep(settle)
         while True:
-            frame = self.transport.screencap()
+            now = self._clock()
+            if now >= deadline:
+                # No poll may start on an expired budget - not even the
+                # first one (the settle can consume it entirely).
+                info["expired"] = True
+                info["elapsed_ms"] = _elapsed_ms(now - start)
+                return False, info
+            try:
+                frame = self.transport.screencap()
+            except FramesExhausted:
+                # An exhausted replay means a broken recording or fixture,
+                # not a device condition: never park it as a transport
+                # failure - the replay must fail loudly.
+                raise
+            except TransportError as exc:
+                # A failed or timed-out capture cannot be evaluated: no
+                # Attack on it.  The caller records the reason and parks.
+                info["transport_error"] = str(exc)
+                info["elapsed_ms"] = _elapsed_ms(self._clock() - start)
+                return False, info
             state = self.detector.detect(
                 frame.image,
                 np_charge_threshold=self.config["np"]["charge_threshold"])
             info["polls"] += 1
-            info["elapsed_ms"] = elapsed
             info["last_state"] = state.state
             if gate:
                 observed = self._marker_guard_picks(frame)
@@ -358,12 +441,19 @@ class LiveSession:
                 info["marker_verdict"] = verdict
                 info["marker_verdicts"].append(verdict)
                 info["marker_verified"] = verified
+            # Re-read the clock after detection AND marker checks: their
+            # processing time counts against the same deadline, and a poll
+            # that finishes at or past it is rejected even when ready.
+            now = self._clock()
+            info["elapsed_ms"] = _elapsed_ms(now - start)
+            if now >= deadline:
+                info["expired"] = True
+                return False, info
             if state.state == STATE_ATTACK_READY and (not gate or verified):
                 return True, info
-            if elapsed >= timeout_ms or poll_ms <= 0:
+            if poll_ms <= 0:
                 return False, info
-            self._sleep(poll_ms / 1000.0)
-            elapsed += poll_ms
+            self._sleep(min(poll_ms / 1000.0, deadline - now))
 
     def _save_frame(self, frame, seq):
         name = "%04d_%s.png" % (seq, frame.sha256[:12])

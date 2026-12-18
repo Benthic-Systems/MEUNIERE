@@ -122,7 +122,8 @@ def cmd_live(args):
     try:
         detector = Detector(templates, cfg["thresholds"],
                             results_template=cfg["results_dismiss"]["template"])
-        transport = AdbTransport(cfg["consent"])
+        transport = AdbTransport(cfg["consent"],
+                                 timeout_ms=cfg["adb_timeout_ms"])
     except (TransportRefused, DetectionError) as exc:
         print("REFUSED: " + str(exc), file=sys.stderr)
         return 2

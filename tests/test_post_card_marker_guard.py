@@ -103,6 +103,21 @@ def _gated_config(timeout_ms=100):
     return cfg
 
 
+class _VirtualClock:
+    """Deterministic monotonic clock: only sleeps advance time."""
+
+    def __init__(self, start=0.0):
+        self.now = float(start)
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        if seconds < 0:
+            raise AssertionError("negative sleep %r" % (seconds,))
+        self.now += seconds
+
+
 class FakeTransport:
     """Recorded-frame replay: records taps, spawns nothing."""
 
@@ -186,10 +201,11 @@ class _ReplayCase(unittest.TestCase):
         # detector fixture; the guard itself only ever sees detector output.
         marks = [getattr(state, "marker_picks", None) for state in states]
         marker_detector = ScriptedMarkerDetector(marks)
+        clock = _VirtualClock()
         with AuditLog(audit_path, dry_run=True) as audit_log:
             session = LiveSession(cfg, transport, detector, audit_log,
                                   max_steps=max_steps,
-                                  sleep=lambda seconds: None,
+                                  sleep=clock.sleep, clock=clock.monotonic,
                                   marker_detector=marker_detector)
             result = session.run()
         with open(audit_path, "r", encoding="ascii") as handle:

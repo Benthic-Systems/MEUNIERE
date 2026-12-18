@@ -75,8 +75,10 @@ exactly that serial in state `device`, then each step captures a frame with
 waits `render_wait_ms` for the next screen and audits. Card taps are paced
 by `tap_delay_ms`; the Attack tap is bridged - after the final card tap the
 driver waits `pre_attack_settle_ms`, then polls every `render_wait_ms` until
-the screen is strictly ATTACK_READY or `post_card_timeout_ms` elapses, and
-taps Attack only on confirmation (nothing sleeps after Attack itself).
+the screen is strictly ATTACK_READY or the `post_card_timeout_ms` deadline
+(wall time, so processing is included) expires, and taps Attack only on
+confirmation while the deadline is still in force; the next screen then
+waits `render_wait_ms`.
 Taps are limited to
 the configured card slots, the Attack button and the NP card coordinate;
 anything unrecognised parks with zero taps.
@@ -156,8 +158,9 @@ are rejected. Coordinates are in 1024x768 screenshot/guest space.
 | `results_dismiss.enabled` / `.coord` / `.template` / `.max_taps` | optional chain-bonus results-display handling: template path (null = the state can never be detected), one allowlisted dismissal tap per detected display capped by `max_taps` (default disabled; template and coordinate UNVALIDATED) |
 | `tap_delay_ms` | live only: delay between consecutive card taps (default 200) |
 | `pre_attack_settle_ms` | live only: one-time wait after the final card tap before post-card polling (default 1000) |
-| `post_card_timeout_ms` | live only: upper bound for the post-card polling wait; not ATTACK_READY within it parks (default 45000) |
+| `post_card_timeout_ms` | live only: wall-clock deadline for the post-card polling wait (processing time included); not ATTACK_READY within it parks (default 45000) |
 | `render_wait_ms` | live only: poll interval during the post-card wait, and settle time after a tap sequence before the next screencap (default 800) |
+| `adb_timeout_ms` | live only: subprocess timeout for every adb call; a timed-out call becomes a transport error - during a step it parks without Attack, before the first step it exits with an error (default 30000) |
 | `templates_dir` | optional template directory override |
 
 `fixed-slot` taps three fixed card points then Attack. `np-aware` does
@@ -197,7 +200,8 @@ SHA-256, detected state, per-template match scores, wave, turn, chosen
 action, tap coordinates, and `dry_run` / `live` markers. Live records add
 `device`, `render_wait_ms`, `tap_delay_ms`, `pre_attack_settle_ms`,
 `post_card_timeout_ms` and, when the post-card wait ran, a `post_card_wait`
-object (polls, elapsed_ms, last_state). When a results template is
+object (polls, elapsed_ms, last_state, plus `expired`, `transport_error`
+and marker fields when they apply). When a results template is
 configured, the per-frame `scores` also include a `results` match. The
 driver never reads,
 logs or hashes credentials or account data.

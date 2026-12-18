@@ -145,7 +145,7 @@ def _saved_frame(path):
     return transport.screencap()
 
 
-def _gated_config(timeout_ms=0):
+def _gated_config(timeout_ms=1000):
     cfg = config_module.default_config()
     cfg["marker_confirm"]["enabled"] = True
     cfg["render_wait_ms"] = 0
@@ -296,7 +296,7 @@ class DryRunEntryPointTests(_DryRunCase):
         transport, result, records = self._run(
             [NO_BADGE_PATH, TWO_BADGE_PATH],
             [_card_state(), _attack_ready_state()],
-            detector, _gated_config(timeout_ms=0))
+            detector, _gated_config())
         self.assertEqual(transport.recorded_taps, CARD_SLOTS)
         self.assertNotIn(ATTACK, transport.recorded_taps)
         self.assertTrue(result.parked)
@@ -323,7 +323,7 @@ class DryRunEntryPointTests(_DryRunCase):
         transport, result, records = self._run(
             [NO_BADGE_PATH, synthetic_path],
             [_card_state(), _attack_ready_state()],
-            detector, _gated_config(timeout_ms=0))
+            detector, _gated_config())
         self.assertEqual(transport.recorded_taps, CARD_SLOTS + [ATTACK])
         self.assertFalse(result.parked)
         wait = records[0]["post_card_wait"]
@@ -340,7 +340,7 @@ class DryRunEntryPointTests(_DryRunCase):
                 transport, result, records = self._run(
                     [NO_BADGE_PATH, TWO_BADGE_PATH],
                     [_card_state(), _attack_ready_state()],
-                    detector, _gated_config(timeout_ms=0))
+                    detector, _gated_config())
                 self.assertEqual(transport.recorded_taps, CARD_SLOTS, name)
                 self.assertNotIn(ATTACK, transport.recorded_taps, name)
                 self.assertTrue(result.parked, name)
