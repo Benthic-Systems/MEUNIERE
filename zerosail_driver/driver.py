@@ -100,7 +100,9 @@ class Driver:
                 result.park_frame = frame.source
                 result.park_reason = action.reason
                 break
-            if action.taps:
+            if action.taps and action.kind != "dismiss":
+                # A dismissal is not an attack: no turn/wave bookkeeping,
+                # matching the live session.
                 self.waves.note_attack()
                 turn += 1
         return result
