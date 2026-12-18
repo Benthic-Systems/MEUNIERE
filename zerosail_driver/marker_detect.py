@@ -133,8 +133,10 @@ def guard_picks(observation, frame):
     Returns ``{slot: {badge, ...}}`` only when ALL hold:
 
     * ``observation`` is a MarkerObservation;
-    * ``frame`` is present and ``observation.frame_sha256`` equals its
-      ``sha256`` (no stale or cross-frame evidence);
+    * ``frame`` is present and ``observation.frame_sha256`` is a
+      well-formed 64-character lowercase hex SHA-256 equal to its
+      ``sha256`` (no stale or cross-frame evidence, and no None/empty/
+      malformed identity that could match a degenerate frame);
     * ``observation.readable`` is true and ``observation.ambiguous`` false;
     * every slot is a non-negative int and every badge is 1, 2 or 3
       (real ints, never booleans).
@@ -144,7 +146,13 @@ def guard_picks(observation, frame):
     """
     if not isinstance(observation, MarkerObservation):
         return None
-    if frame is None or observation.frame_sha256 != getattr(frame, "sha256", None):
+    # The identity must be a well-formed SHA-256 AND match the frame.
+    # Equality alone is not enough: None == None, "" == "" or a non-hex
+    # string would otherwise forward picks from an unidentifiable frame.
+    identity = observation.frame_sha256
+    if frame is None or not _valid_identity(identity):
+        return None
+    if identity != getattr(frame, "sha256", None):
         return None
     if not observation.readable or observation.ambiguous:
         return None

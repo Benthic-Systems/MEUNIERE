@@ -205,6 +205,28 @@ class ObservationContractTests(unittest.TestCase):
         observation = MarkerObservation.seen(other, SYNTH_THREE)
         self.assertIsNone(guard_picks(observation, frame))
 
+    def test_missing_empty_or_malformed_identity_is_never_forwarded(self):
+        # Equality alone is not enough: None == None, "" == "" and any
+        # matching string would otherwise forward picks from a frame with
+        # no usable identity.  The guard requires a 64-char lowercase hex
+        # SHA-256 on both sides of the comparison.
+        picks = {0: {1}, 1: {2}, 2: {3}}
+        for identity in (None, "", "not-a-hash", "A" * 64, "a" * 63,
+                         "a" * 65, "g" * 64, 123, b"a" * 64):
+            with self.subTest(identity=identity):
+                frame = Frame(np.zeros((4, 4, 3), np.uint8), "x.png",
+                              identity)
+                observation = MarkerObservation("x.png", identity,
+                                                 picks=picks)
+                self.assertIsNone(guard_picks(observation, frame))
+        # A malformed identity is rejected even against a well-formed frame.
+        frame = self._frame()
+        for identity in (None, "", "not-a-hash"):
+            with self.subTest(valid_frame=identity):
+                observation = MarkerObservation("synthetic.png", identity,
+                                                 picks=picks)
+                self.assertIsNone(guard_picks(observation, frame))
+
     def test_invalid_evidence_is_never_forwarded(self):
         frame = self._frame()
         for picks in ({0: {0}}, {0: {4}}, {0: {True}}, {-1: {1}},
