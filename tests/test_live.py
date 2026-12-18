@@ -630,6 +630,25 @@ class LiveRunTests(unittest.TestCase):
             self.assertEqual(fake.tap_calls(), [])
             self.assertEqual(_read_audit(out_dir), [])
 
+    def test_adb_launch_failure_exits_with_error_code(self):
+        # A launch OSError (e.g. adb missing) is a clean CLI error, not a
+        # traceback: exit 1, message on stderr, empty audit.
+        def missing_adb(*args, **kwargs):
+            raise FileNotFoundError(
+                2, "The system cannot find the file specified")
+
+        detector = SequenceDetector([_State("CARD_SELECTION")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_config(tmp, consent=CONSENT)
+            with mock.patch.object(subprocess, "run", missing_adb), \
+                    mock.patch("zerosail_driver.cli.Detector",
+                               return_value=detector):
+                code, out_dir, _, stderr = _run_live(path)
+            self.assertEqual(code, 1)
+            self.assertIn("ERROR:", stderr)
+            self.assertIn("could not be launched", stderr)
+            self.assertEqual(_read_audit(out_dir), [])
+
     def test_results_display_parks_when_dismissal_unconfigured(self):
         fake = FakeAdb()
         detector = SequenceDetector([_State("RESULTS_DISPLAY")])

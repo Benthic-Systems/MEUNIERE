@@ -174,5 +174,54 @@ class AdbTransportTimeoutTests(unittest.TestCase):
                     AdbTransport(self.CONSENT, timeout_ms=bad)
 
 
+class AdbTransportLaunchFailureTests(unittest.TestCase):
+    """A failed process launch is a TransportError; nothing spawns."""
+
+    CONSENT = {"live_taps": True, "live_serial": "127.0.0.1:5556"}
+
+    def _transport(self, timeout_ms=30000):
+        return AdbTransport(self.CONSENT, adb_path="missing-adb",
+                            timeout_ms=timeout_ms)
+
+    def test_oserror_becomes_transport_error_with_diagnostics(self):
+        for exc in (FileNotFoundError(
+                        2, "The system cannot find the file specified"),
+                    PermissionError(13, "Access is denied"),
+                    OSError(8, "Exec format error")):
+            with self.subTest(exc=type(exc).__name__):
+                with mock.patch("subprocess.run", side_effect=exc):
+                    with self.assertRaises(TransportError) as raised:
+                        self._transport()._run(["devices"])
+                message = str(raised.exception)
+                self.assertIn("could not be launched", message)
+                self.assertIn("missing-adb", message)
+                self.assertIn("devices", message)
+                self.assertIn(type(exc).__name__, message)
+
+    def test_timeout_expired_handling_is_preserved(self):
+        # The OSError conversion must not change the merged timeout path:
+        # TimeoutExpired still becomes a TransportError with diagnostics.
+        transport = self._transport(timeout_ms=500)
+        expired = subprocess.TimeoutExpired(
+            ["adb", "devices"], 0.5, stderr=b"still connecting")
+        with mock.patch("subprocess.run", side_effect=expired):
+            with self.assertRaises(TransportError) as raised:
+                transport._run(["devices"])
+        message = str(raised.exception)
+        self.assertIn("timed out after 500 ms", message)
+        self.assertIn("still connecting", message)
+
+    def test_subprocess_options_are_unchanged(self):
+        transport = self._transport()
+        with mock.patch("subprocess.run") as run:
+            run.return_value = SimpleNamespace(
+                returncode=0, stdout=b"ok", stderr=b"")
+            self.assertEqual(transport._run(["devices"]), b"ok")
+        argv, kwargs = run.call_args
+        self.assertEqual(argv[0], ["missing-adb", "devices"])
+        self.assertEqual(kwargs, {"capture_output": True, "check": False,
+                                  "timeout": 30.0})
+
+
 if __name__ == "__main__":
     unittest.main()
