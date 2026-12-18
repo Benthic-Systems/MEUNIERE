@@ -13,13 +13,26 @@ strict:
 * Every tap must be one of the configured card slots, the Attack button or
   the NP card coordinate.  Anything else parks instead of tapping.
 * An unrecognised frame parks with the frame hash and zero taps.
-* Card taps are paced by ``tap_delay_ms``.  The Attack tap is bridged:
-  after the last card tap the session waits ``pre_attack_settle_ms``, polls
-  (screencap + detect) every ``render_wait_ms``, bounded by
-  ``post_card_timeout_ms``, until the screen is strictly ATTACK_READY, taps
-  Attack only then, and afterwards waits ``render_wait_ms`` for the next
-  screen.  A tap sequence whose final tap is not the configured Attack
-  coordinate parks with zero taps.
+* Card taps are paced by ``tap_delay_ms`` and sent at most once.  The
+  Attack tap is bridged: after the last card tap the session waits
+  ``pre_attack_settle_ms``, polls (screencap + detect) every
+  ``render_wait_ms``, bounded by ``post_card_timeout_ms``, until the screen
+  is strictly ATTACK_READY, taps Attack only then, and afterwards waits
+  ``render_wait_ms`` for the next screen.  A tap sequence whose final tap
+  is not the configured Attack coordinate parks with zero taps.
+* When ``marker_confirm.enabled`` is set, the same poll additionally
+  requires a fresh, unambiguous 1st/2nd/3rd badge match on the configured
+  card order.  Freshness is judged against the marker observation of the
+  frame captured before the card taps; a None or unreadable baseline is
+  UNKNOWN and can never authorize Attack.  Any frame that positively
+  contradicts the expected badges (stale/ambiguous/duplicate/wrong-slot/
+  invalid order) revokes a previous match, and an UNKNOWN screen also
+  revokes it - only ``missing``/``unreadable`` (mere absence of evidence)
+  keep polling.  On timeout the step parks with the cards already sent
+  once - it never taps them again.  Observations come from an injected
+  ``marker_detect.MarkerDetector`` (the CLI constructs none); no real
+  badge recognizer exists yet, so this gate defaults OFF and can only be
+  exercised with explicitly injected offline fixtures.
 * An optional results-display template (``results_dismiss.template``) gives
   the chain-bonus results screen its own state.  It is never treated as card
   selection or attack-ready: the step takes at most one configured,
@@ -34,9 +47,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import marker_confirm, marker_detect
 from .audit import decision_record
 from .constants import PINNED_SERIAL
-from .detection import STATE_ATTACK_READY
+from .detection import STATE_ATTACK_READY, STATE_UNKNOWN
 from .policy import Action, WaveError, WaveTracker, decide, park_action
 
 
@@ -109,7 +123,8 @@ class LiveSession:
     """Capture, detect, decide, tap, wait, audit - with hard stop rails."""
 
     def __init__(self, config, transport, detector, audit_log,
-                 frames_out=None, max_steps=1, sleep=None):
+                 frames_out=None, max_steps=1, sleep=None,
+                 marker_detector=None):
         if max_steps is not None and max_steps < 1:
             raise ValueError("max_steps must be >= 1")
         self.config = config
@@ -119,6 +134,7 @@ class LiveSession:
         self.frames_out = Path(frames_out) if frames_out else None
         self.max_steps = max_steps
         self._sleep = sleep if sleep is not None else time.sleep
+        self.marker_detector = marker_detector
         self.waves = WaveTracker(config["wave"])
         self.allowed = allowed_tap_points(config)
 
@@ -169,6 +185,13 @@ class LiveSession:
             # already sent, recorded honestly in the audit action.
             poll_info = None
             taps = list(action.taps)
+            # Pre-tap marker evidence: the freshness baseline for the
+            # optional post-pick confirmation below.  It comes only from the
+            # injected marker detector (marker_detect contract); no real
+            # recognizer exists, and anything untrustworthy is None.
+            marker_baseline = None
+            if self.config["marker_confirm"]["enabled"]:
+                marker_baseline = self._marker_guard_picks(frame)
             if action.kind == "dismiss":
                 # One configured, allowlisted dismissal tap per detected
                 # results display, hard-capped per run; never an attack.
@@ -186,17 +209,21 @@ class LiveSession:
                     self.transport.tap(x, y)
                     if index < len(taps) - 2 and self.config["tap_delay_ms"]:
                         self._sleep(self.config["tap_delay_ms"] / 1000.0)
-                ready, poll_info = self._await_attack_ready()
+                ready, poll_info = self._await_attack_ready(marker_baseline)
                 if ready:
                     self.transport.tap(*taps[-1])
                 else:
-                    action = Action(
-                        "tap_sequence", taps[:-1],
+                    reason = (
                         "post-card wait: Attack not confirmed within %d ms "
                         "(polls %d, last state %r)"
                         % (self.config["post_card_timeout_ms"],
-                           poll_info["polls"], poll_info["last_state"]),
-                        park=True)
+                           poll_info["polls"], poll_info["last_state"]))
+                    if poll_info.get("marker_required"):
+                        reason += (", marker verdict %r, verified %r"
+                                   % (poll_info["marker_verdict"],
+                                      poll_info["marker_verified"]))
+                    action = Action(
+                        "tap_sequence", taps[:-1], reason, park=True)
             else:
                 # Degenerate single-tap sequence (no policy produces one):
                 # send it as-is with no settle, as before.
@@ -204,7 +231,7 @@ class LiveSession:
                     self.transport.tap(x, y)
 
             extra = {
-                "device": self.transport.serial,
+                "device": getattr(self.transport, "serial", None),
                 "render_wait_ms": self.config["render_wait_ms"],
                 "tap_delay_ms": self.config["tap_delay_ms"],
                 "pre_attack_settle_ms": self.config["pre_attack_settle_ms"],
@@ -247,7 +274,25 @@ class LiveSession:
                 break
         return result
 
-    def _await_attack_ready(self):
+    def _marker_guard_picks(self, frame):
+        """Detector evidence for one frame, or None when it cannot be trusted.
+
+        Calls the injected ``marker_detector`` (marker_detect contract) and
+        forwards its output through ``marker_detect.guard_picks``: a plain
+        slot -> badges mapping only when the observation is readable,
+        unambiguous and carries THIS frame's identity.  No detector, a
+        malformed observation or an exception all yield None, which the
+        guard treats as unreadable - never as a pick.
+        """
+        if self.marker_detector is None:
+            return None
+        try:
+            observation = self.marker_detector.detect(frame)
+        except Exception:
+            return None
+        return marker_detect.guard_picks(observation, frame)
+
+    def _await_attack_ready(self, marker_baseline=None):
         """Bounded state-polling wait after the final card tap.
 
         Waits ``pre_attack_settle_ms`` once, then polls (screencap + detect)
@@ -255,10 +300,30 @@ class LiveSession:
         ``ATTACK_READY`` or ``post_card_timeout_ms`` has elapsed.  Never
         taps: the caller sends the Attack bridge tap only on True.  A zero
         poll interval degenerates to a single poll.
+
+        When ``marker_confirm.enabled`` is set, Attack additionally requires
+        a verified fresh 1st/2nd/3rd badge match somewhere in this poll
+        window.  ``marker_baseline`` is the pre-tap observation used to
+        reject stale badges; None or unreadable means UNKNOWN and can never
+        authorize Attack.  A positive contradiction - or an UNKNOWN screen -
+        revokes a latched match and fresh evidence is required again;
+        absence of evidence does not revoke.
         """
         poll_ms = self.config["render_wait_ms"]
         timeout_ms = self.config["post_card_timeout_ms"]
-        info = {"polls": 0, "elapsed_ms": 0, "last_state": None}
+        gate = bool(self.config["marker_confirm"]["enabled"])
+        order = list(self.config["cards"]["order"])
+        info = {
+            "polls": 0,
+            "elapsed_ms": 0,
+            "last_state": None,
+            "marker_required": gate,
+            "marker_verified": False,
+            "marker_verdict": None,
+            "marker_verdicts": [],
+            "marker_rejections": [],
+        }
+        verified = False
         elapsed = 0
         initial_ms = self.config["pre_attack_settle_ms"]
         if initial_ms:
@@ -272,7 +337,28 @@ class LiveSession:
             info["polls"] += 1
             info["elapsed_ms"] = elapsed
             info["last_state"] = state.state
-            if state.state == STATE_ATTACK_READY:
+            if gate:
+                observed = self._marker_guard_picks(frame)
+                if state.state == STATE_UNKNOWN:
+                    # An UNKNOWN screen is positive evidence that a latched
+                    # confirmation no longer applies: revoke it and require
+                    # fresh badge evidence before Attack.  The frame's own
+                    # markers are not trusted on an unrecognised screen.
+                    verdict = "unknown-screen"
+                    verified = False
+                    info["marker_rejections"].append(verdict)
+                else:
+                    verdict = marker_confirm.classify_picks(
+                        order, observed, baseline=marker_baseline)
+                    if verdict == marker_confirm.COMPLETE:
+                        verified = True
+                    elif verdict in marker_confirm.REJECTED:
+                        verified = False
+                        info["marker_rejections"].append(verdict)
+                info["marker_verdict"] = verdict
+                info["marker_verdicts"].append(verdict)
+                info["marker_verified"] = verified
+            if state.state == STATE_ATTACK_READY and (not gate or verified):
                 return True, info
             if elapsed >= timeout_ms or poll_ms <= 0:
                 return False, info

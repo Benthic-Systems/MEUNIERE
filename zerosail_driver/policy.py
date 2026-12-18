@@ -73,6 +73,13 @@ def decide(state, cfg, wave):
     cards = cfg["cards"]
     slots = [tuple(p) for p in cards["slot_coords"]]
     order = list(cards["order"])
+
+    # The 5/5 colour readiness above is the only pre-tap card check.  The
+    # optional post-pick marker confirmation is NOT evaluated here: it can
+    # only see evidence that exists after the card taps, so the live
+    # session performs it in the post-card poll before the Attack bridge
+    # (see live.LiveSession._await_attack_ready).
+
     attack = tuple(cards["attack_coord"])
     np_cfg = cfg["np"]
 

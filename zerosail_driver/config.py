@@ -38,6 +38,12 @@ DEFAULT_CONFIG = {
     },
     "consent": {"live_taps": False, "live_serial": None},
     "park_on_unknown": True,
+    # Post-pick confirmation gate.  Off by default because no validated
+    # visual marker source exists.  When enabled, the post-card poll in
+    # live.LiveSession requires a fresh 1st/2nd/3rd badge match on
+    # cards.order before the Attack bridge; otherwise it parks with the
+    # cards already sent once (never repeated).
+    "marker_confirm": {"enabled": False},
     "results_dismiss": {
         "enabled": False,
         "template": None,
@@ -192,6 +198,10 @@ def _check(cfg):
 
     if cfg["park_on_unknown"] is not True:
         errors.append("park_on_unknown: must be true (v1 has no override)")
+
+    marker = cfg["marker_confirm"]
+    if not isinstance(marker["enabled"], bool):
+        errors.append("marker_confirm.enabled: expected a boolean")
 
     dismiss = cfg["results_dismiss"]
     if not isinstance(dismiss["enabled"], bool):
