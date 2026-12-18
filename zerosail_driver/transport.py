@@ -196,6 +196,16 @@ class AdbTransport(Transport):
             raise TransportError(
                 "adb %s timed out after %d ms%s"
                 % (" ".join(args), self.timeout_ms, detail)) from exc
+        except OSError as exc:
+            # The adb process could not even be launched (missing binary,
+            # permission, exec format...).  That is a transport failure to
+            # report with the executable path, not a driver crash.  Only
+            # OSError is converted; the TimeoutExpired handling above is
+            # unchanged.
+            raise TransportError(
+                "adb %s could not be launched from %r (%s: %s)"
+                % (" ".join(args), self.adb_path,
+                   type(exc).__name__, exc)) from exc
         if proc.returncode != 0:
             raise TransportError("adb %s failed (%d): %s" % (
                 " ".join(args), proc.returncode,
