@@ -18,7 +18,13 @@ import os
 import cv2
 import numpy as np
 
-from .constants import ADB_PATH, PINNED_SERIAL
+from .constants import ADB_PATH, ADB_TIMEOUT_MS, PINNED_SERIAL
+
+
+# Longest slice of captured output quoted in a timeout error.  A timed-out
+# screencap can leave hundreds of KB of partial PNG in stdout, which must
+# not end up in the error message (and from there in the audit log).
+_TIMEOUT_DETAIL_LIMIT = 200
 
 
 class TransportError(RuntimeError):
@@ -146,23 +152,50 @@ class AdbTransport(Transport):
     only after the config consent gates are open.  ``connect`` first runs
     ``adb connect <serial>`` and then refuses to continue unless
     ``adb devices`` lists exactly the pinned serial in state ``device``.
+    Every adb call is bounded by ``timeout_ms``; a call that exceeds it is
+    killed by ``subprocess.run`` and reported as ``TransportError``.
     """
 
     is_dry_run = False
 
-    def __init__(self, consent, adb_path=ADB_PATH, serial=PINNED_SERIAL):
+    def __init__(self, consent, adb_path=ADB_PATH, serial=PINNED_SERIAL,
+                 timeout_ms=ADB_TIMEOUT_MS):
         if not consent.get("live_taps"):
             raise TransportRefused("consent.live_taps is false; refusing to use adb")
         if consent.get("live_serial") != serial:
             raise TransportRefused("consent.live_serial must be %r" % serial)
+        if (not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool)
+                or timeout_ms < 1):
+            raise ValueError("timeout_ms must be an integer >= 1")
         self.adb_path = adb_path
         self.serial = serial
+        self.timeout_ms = timeout_ms
 
     def _run(self, args):
         # Local import: only the live transport may ever spawn a process.
         import subprocess
-        proc = subprocess.run([self.adb_path] + list(args),
-                              capture_output=True, check=False)
+        try:
+            proc = subprocess.run([self.adb_path] + list(args),
+                                  capture_output=True, check=False,
+                                  timeout=self.timeout_ms / 1000.0)
+        except subprocess.TimeoutExpired as exc:
+            # subprocess.run kills the direct child on timeout, but it
+            # cannot reap anything that child spawned.  Report the
+            # command, the budget and whatever output was captured.
+            detail = ""
+            for stream in (exc.stderr, exc.stdout):
+                if stream:
+                    text = (stream.decode("utf-8", "replace")
+                            if isinstance(stream, bytes) else str(stream))
+                    # One line, bounded: binary capture output can be huge.
+                    text = " ".join(text.split())
+                    if len(text) > _TIMEOUT_DETAIL_LIMIT:
+                        text = text[:_TIMEOUT_DETAIL_LIMIT] + "..."
+                    detail = ": " + text
+                    break
+            raise TransportError(
+                "adb %s timed out after %d ms%s"
+                % (" ".join(args), self.timeout_ms, detail)) from exc
         if proc.returncode != 0:
             raise TransportError("adb %s failed (%d): %s" % (
                 " ".join(args), proc.returncode,

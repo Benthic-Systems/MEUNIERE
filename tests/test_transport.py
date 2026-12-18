@@ -2,8 +2,11 @@
 and command construction without ever spawning a process."""
 
 import os
+import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -103,6 +106,72 @@ class AdbTransportTests(unittest.TestCase):
             with open(target, "rb") as handle:
                 self.assertEqual(handle.read(), b"payload")
             self.assertEqual(digest, sha256_bytes(b"payload"))
+
+
+class AdbTransportTimeoutTests(unittest.TestCase):
+    """Every adb call is bounded; subprocess is mocked, nothing spawns."""
+
+    CONSENT = {"live_taps": True, "live_serial": "127.0.0.1:5556"}
+
+    def _transport(self, timeout_ms=30000):
+        return AdbTransport(self.CONSENT, adb_path="adb",
+                            timeout_ms=timeout_ms)
+
+    def test_timeout_is_forwarded_to_the_subprocess(self):
+        transport = self._transport(timeout_ms=1234)
+        with mock.patch("subprocess.run") as run:
+            run.return_value = SimpleNamespace(
+                returncode=0, stdout=b"ok", stderr=b"")
+            self.assertEqual(transport._run(["devices"]), b"ok")
+        argv, kwargs = run.call_args
+        self.assertEqual(argv[0], ["adb", "devices"])
+        self.assertEqual(kwargs["timeout"], 1.234)
+        self.assertTrue(kwargs["capture_output"])
+        self.assertFalse(kwargs["check"])
+
+    def test_timeout_expired_becomes_transport_error_with_diagnostics(self):
+        transport = self._transport(timeout_ms=500)
+        expired = subprocess.TimeoutExpired(
+            ["adb", "devices"], 0.5, output=b"partial",
+            stderr=b"adb: device still connecting")
+        with mock.patch("subprocess.run", side_effect=expired):
+            with self.assertRaises(TransportError) as raised:
+                transport._run(["devices"])
+        message = str(raised.exception)
+        self.assertIn("timed out after 500 ms", message)
+        self.assertIn("devices", message)
+        self.assertIn("device still connecting", message)
+
+    def test_timeout_diagnostics_are_bounded_and_single_line(self):
+        # A timed-out screencap can leave a large partial PNG in stdout;
+        # the error message (also written to the audit log) must stay
+        # short and on one line.
+        transport = self._transport(timeout_ms=500)
+        blob = b"\x89PNG\r\n" + b"x" * (512 * 1024)
+        expired = subprocess.TimeoutExpired(
+            ["adb", "exec-out", "screencap", "-p"], 0.5, output=blob)
+        with mock.patch("subprocess.run", side_effect=expired):
+            with self.assertRaises(TransportError) as raised:
+                transport._run(["exec-out", "screencap", "-p"])
+        message = str(raised.exception)
+        self.assertIn("timed out after 500 ms", message)
+        self.assertLess(len(message), 400)
+        self.assertNotIn("\n", message)
+
+    def test_nonzero_exit_is_still_a_transport_error(self):
+        transport = self._transport()
+        with mock.patch("subprocess.run") as run:
+            run.return_value = SimpleNamespace(
+                returncode=1, stdout=b"", stderr=b"no devices")
+            with self.assertRaises(TransportError) as raised:
+                transport._run(["devices"])
+        self.assertIn("no devices", str(raised.exception))
+
+    def test_invalid_timeout_is_rejected(self):
+        for bad in (0, -1, True, 1.5, "30000", None):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    AdbTransport(self.CONSENT, timeout_ms=bad)
 
 
 if __name__ == "__main__":

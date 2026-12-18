@@ -1,5 +1,6 @@
 """Dry runs must never spawn a process, in particular never adb."""
 
+import json
 import os
 import subprocess
 import tempfile
@@ -67,6 +68,51 @@ class NoAdbTests(unittest.TestCase):
         from zerosail_driver import audit, config, coords, detection, driver, policy
         for module in (audit, config, coords, detection, driver, policy):
             self.assertFalse(hasattr(module, "subprocess"), module.__name__)
+
+    def test_dismiss_action_does_not_count_as_attack_in_dryrun(self):
+        class _State:
+            def __init__(self, state):
+                self.state = state
+                self.detail = "stub"
+                self.np_available = [False, False, False]
+                self.np_gauge_means = [0.0, 0.0, 0.0]
+
+            def scores_json(self):
+                return {"attack": {"score": 1.0, "x": 0, "y": 0}, "cards": [],
+                        "np_gauge_means": [0.0, 0.0, 0.0],
+                        "np_available": [False, False, False]}
+
+        class _ScriptedDetector:
+            def __init__(self, states):
+                self.states = list(states)
+                self.calls = 0
+
+            def detect(self, image, np_charge_threshold=55.0):
+                state = self.states[min(self.calls, len(self.states) - 1)]
+                self.calls += 1
+                return state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = os.path.join(tmp, "blank.png")
+            cv2.imwrite(frame, np.zeros((768, 1024, 3), np.uint8))
+            audit_path = os.path.join(tmp, "audit.jsonl")
+            cfg = config_module.default_config()
+            cfg["results_dismiss"] = {"enabled": True, "template": "synthetic.png",
+                                      "coord": [512, 384], "max_taps": 1}
+            cfg["wave"]["source"] = "increment_after_attack"
+            transport = DryRunTransport([frame, frame])
+            detector = _ScriptedDetector([_State("RESULTS_DISPLAY"),
+                                          _State("CARD_SELECTION")])
+            with AuditLog(audit_path, dry_run=True) as audit_log:
+                Driver(cfg, transport, detector, audit_log).run()
+            self.assertEqual(list(transport.recorded_taps)[0], (512, 384))
+            with open(audit_path, "r", encoding="ascii") as handle:
+                records = [json.loads(line) for line in handle if line.strip()]
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records[0]["action"]["type"], "dismiss")
+            self.assertEqual(records[0]["turn"], 1)
+            self.assertEqual(records[1]["turn"], 1)  # dismiss was not an attack
+            self.assertEqual(records[1]["wave"], 1)  # wave did not advance
 
 
 if __name__ == "__main__":

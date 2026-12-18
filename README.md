@@ -6,11 +6,14 @@ host-side detection (OpenCV template matching over adb screenshots).
 
 ## Status and honest limits
 
-- No live testing has been performed. The driver has never been run
-  against a guest, an emulator or a device.
-- The driver is not validated against a guest. A `live` command now exists,
-  but its live behaviour is UNTESTED against a guest until a prep VM
-  session validates it; the offline suite mocks adb.
+- Live prep sessions have run on disposable VM clones with logged taps and
+  preserved evidence (live-prep, card-select, turn-boundary, turn-retest,
+  dismiss-retest); no measured capture window was run in them. Item (B)
+  (the full turn boundary) remains PARKED after repeated failures: no live
+  dismissal coordinate or template is validated.
+- The driver is not validated against a guest. A `live` command exists,
+  but the current branch's settle/polling and results-display work is
+  UNVALIDATED against a live guest; the offline suite mocks adb.
 - The next step is piggyback validation in a prep VM session, never
   inside a measured window (see the live hard rule below).
 - The offline acceptance numbers come from recorded 1024x768 frames
@@ -69,9 +72,13 @@ guest. It drives the current guest over the pinned adb binary
 `127.0.0.1:5556`: explicit `adb connect`, then `adb devices` must list
 exactly that serial in state `device`, then each step captures a frame with
 `exec-out screencap -p`, detects, decides, taps with `shell input tap x y`,
-waits `render_wait_ms` for the next screen and audits. Taps are paced by
-`tap_delay_ms` between consecutive card taps and by `pre_attack_settle_ms`
-between the final card tap and Attack (nothing sleeps after Attack itself).
+waits `render_wait_ms` for the next screen and audits. Card taps are paced
+by `tap_delay_ms`; the Attack tap is bridged - after the final card tap the
+driver waits `pre_attack_settle_ms`, then polls every `render_wait_ms` until
+the screen is strictly ATTACK_READY or the `post_card_timeout_ms` deadline
+(wall time, so processing is included) expires, and taps Attack only on
+confirmation while the deadline is still in force; the next screen then
+waits `render_wait_ms`.
 Taps are limited to
 the configured card slots, the Attack button and the NP card coordinate;
 anything unrecognised parks with zero taps.
@@ -96,15 +103,22 @@ The driver is a tap source and a screen capturer: it must never share a
 window with a measurement.
 
 Timing defaults (`tap_delay_ms` 200, `pre_attack_settle_ms` 1000,
-`render_wait_ms` 800) are conservative starting values, not measured
-guarantees: `render_wait_ms` 800 came from a single prep-session
-observation, and `pre_attack_settle_ms` 1000 follows the same limited
-observation that the Attack tap needs a longer settle than a card tap. They
-are not universally validated. This timing split does not resolve or unpark
+`post_card_timeout_ms` 45000, `render_wait_ms` 800) are conservative
+starting values, not measured guarantees: `render_wait_ms` 800 came from a
+single prep-session observation, and the pre-Attack values follow the same
+limited observation that the Attack tap needs a longer settle than a card
+tap. They are not universally validated. The post-card wait polls the screen
+and only bridges the Attack tap on a strict ATTACK_READY detection, parking
+otherwise. This does not resolve or unpark
 item (B) (the turn-boundary work stays parked by user decision), and it does
 not authorize a live run. The live command also enforces that a tap sequence
 ends with the configured Attack coordinate and parks with zero taps
-otherwise. The legacy non-dry-run `Driver` path, if called directly by
+otherwise. An optional results-display template can classify the chain-bonus
+results screen as its own state - never as card selection or attack-ready -
+and the driver then takes at most one configured, allowlisted dismissal tap
+(capped by `results_dismiss.max_taps`) or parks; the template and coordinate
+are UNVALIDATED, and the recorded center-tap attempts did NOT clear that
+display. The legacy non-dry-run `Driver` path, if called directly by
 library users, shares the configured `tap_delay_ms` (default 200); the only
 CLI path that constructs `Driver` is `dryrun` with `DryRunTransport`, which
 never sleeps.
@@ -141,9 +155,12 @@ are rejected. Coordinates are in 1024x768 screenshot/guest space.
 | `consent.live_taps` | must be true before AdbTransport will even construct |
 | `consent.live_serial` | must equal the pinned serial `127.0.0.1:5556` |
 | `park_on_unknown` | must be true; unrecognised screens park |
+| `results_dismiss.enabled` / `.coord` / `.template` / `.max_taps` | optional chain-bonus results-display handling: template path (null = the state can never be detected), one allowlisted dismissal tap per detected display capped by `max_taps` (default disabled; template and coordinate UNVALIDATED) |
 | `tap_delay_ms` | live only: delay between consecutive card taps (default 200) |
-| `pre_attack_settle_ms` | live only: settle delay between the final card tap and the Attack tap (default 1000) |
-| `render_wait_ms` | live only: settle time after a tap sequence before the next screencap (default 800) |
+| `pre_attack_settle_ms` | live only: one-time wait after the final card tap before post-card polling (default 1000) |
+| `post_card_timeout_ms` | live only: wall-clock deadline for the post-card polling wait (processing time included); not ATTACK_READY within it parks (default 45000) |
+| `render_wait_ms` | live only: poll interval during the post-card wait, and settle time after a tap sequence before the next screencap (default 800) |
+| `adb_timeout_ms` | live only: subprocess timeout for every adb call; a timed-out call becomes a transport error - during a step it parks without Attack, before the first step it exits with an error (default 30000) |
 | `templates_dir` | optional template directory override |
 
 `fixed-slot` taps three fixed card points then Attack. `np-aware` does
@@ -181,7 +198,11 @@ refuses to guess whether an attack was already issued.
 One JSONL record per processed frame: host UTC timestamp, frame path and
 SHA-256, detected state, per-template match scores, wave, turn, chosen
 action, tap coordinates, and `dry_run` / `live` markers. Live records add
-`device`, `render_wait_ms`, `tap_delay_ms` and `pre_attack_settle_ms`. The
+`device`, `render_wait_ms`, `tap_delay_ms`, `pre_attack_settle_ms`,
+`post_card_timeout_ms` and, when the post-card wait ran, a `post_card_wait`
+object (polls, elapsed_ms, last_state, plus `expired`, `transport_error`
+and marker fields when they apply). When a results template is
+configured, the per-frame `scores` also include a `results` match. The
 driver never reads,
 logs or hashes credentials or account data.
 

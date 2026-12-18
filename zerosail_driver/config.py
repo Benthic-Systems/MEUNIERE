@@ -38,9 +38,23 @@ DEFAULT_CONFIG = {
     },
     "consent": {"live_taps": False, "live_serial": None},
     "park_on_unknown": True,
+    # Post-pick confirmation gate.  Off by default because no validated
+    # visual marker source exists.  When enabled, the post-card poll in
+    # live.LiveSession requires a fresh 1st/2nd/3rd badge match on
+    # cards.order before the Attack bridge; otherwise it parks with the
+    # cards already sent once (never repeated).
+    "marker_confirm": {"enabled": False},
+    "results_dismiss": {
+        "enabled": False,
+        "template": None,
+        "coord": None,
+        "max_taps": 1,
+    },
     "tap_delay_ms": 200,
     "pre_attack_settle_ms": 1000,
+    "post_card_timeout_ms": 45000,
     "render_wait_ms": 800,
+    "adb_timeout_ms": 30000,
     "templates_dir": None,
 }
 
@@ -186,14 +200,43 @@ def _check(cfg):
     if cfg["park_on_unknown"] is not True:
         errors.append("park_on_unknown: must be true (v1 has no override)")
 
+    marker = cfg["marker_confirm"]
+    if not isinstance(marker["enabled"], bool):
+        errors.append("marker_confirm.enabled: expected a boolean")
+
+    dismiss = cfg["results_dismiss"]
+    if not isinstance(dismiss["enabled"], bool):
+        errors.append("results_dismiss.enabled: expected a boolean")
+    if dismiss["template"] is not None and not isinstance(dismiss["template"], str):
+        errors.append("results_dismiss.template: expected null or a path string")
+    if dismiss["enabled"] and (
+            not isinstance(dismiss["template"], str)
+            or not dismiss["template"].strip()):
+        errors.append(
+            "results_dismiss.template: required non-empty path when "
+            "results_dismiss.enabled is true")
+    if dismiss["coord"] is not None and (
+            not _is_point(dismiss["coord"]) or not _in_bounds(dismiss["coord"])):
+        errors.append("results_dismiss.coord: expected null or an in-bounds point")
+    if dismiss["enabled"] and dismiss["coord"] is None:
+        errors.append(
+            "results_dismiss.coord: required when results_dismiss.enabled is true")
+    if not _is_int(dismiss["max_taps"]) or dismiss["max_taps"] < 0:
+        errors.append("results_dismiss.max_taps: expected an integer >= 0")
+
     if not _is_int(cfg["tap_delay_ms"]) or cfg["tap_delay_ms"] < 0:
         errors.append("tap_delay_ms: expected an integer >= 0")
 
     if not _is_int(cfg["pre_attack_settle_ms"]) or cfg["pre_attack_settle_ms"] < 0:
         errors.append("pre_attack_settle_ms: expected an integer >= 0")
 
+    if not _is_int(cfg["post_card_timeout_ms"]) or cfg["post_card_timeout_ms"] < 0:
+        errors.append("post_card_timeout_ms: expected an integer >= 0")
+
     if not _is_int(cfg["render_wait_ms"]) or cfg["render_wait_ms"] < 0:
         errors.append("render_wait_ms: expected an integer >= 0")
+    if not _is_int(cfg["adb_timeout_ms"]) or cfg["adb_timeout_ms"] < 1:
+        errors.append("adb_timeout_ms: expected an integer >= 1")
 
     if cfg["templates_dir"] is not None and not isinstance(cfg["templates_dir"], str):
         errors.append("templates_dir: expected null or a path string")
