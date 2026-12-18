@@ -6,11 +6,14 @@ host-side detection (OpenCV template matching over adb screenshots).
 
 ## Status and honest limits
 
-- No live testing has been performed. The driver has never been run
-  against a guest, an emulator or a device.
-- The driver is not validated against a guest. A `live` command now exists,
-  but its live behaviour is UNTESTED against a guest until a prep VM
-  session validates it; the offline suite mocks adb.
+- Live prep sessions have run on disposable VM clones with logged taps and
+  preserved evidence (live-prep, card-select, turn-boundary, turn-retest,
+  dismiss-retest); no measured capture window was run in them. Item (B)
+  (the full turn boundary) remains PARKED after repeated failures: no live
+  dismissal coordinate or template is validated.
+- The driver is not validated against a guest. A `live` command exists,
+  but the current branch's settle/polling and results-display work is
+  UNVALIDATED against a live guest; the offline suite mocks adb.
 - The next step is piggyback validation in a prep VM session, never
   inside a measured window (see the live hard rule below).
 - The offline acceptance numbers come from recorded 1024x768 frames
