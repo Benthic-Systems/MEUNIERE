@@ -239,6 +239,48 @@ reports every error it finds. Exit codes: 0 success, 1 any error.
 The verifier establishes file integrity only. It grants no authorization:
 Stage-A and D-2 remain separate decisions, both currently withheld.
 
+## D-5 authorization record validator
+
+`tools/d5_authorization.py` validates a proposed D-5 authorization record
+offline:
+
+```powershell
+python tools/d5_authorization.py check --record d5.json `
+    --now 2026-12-18T21:00:00Z --base-disk images/base.qcow2 --plan out/d2-plan.json
+```
+
+The record (`d5-authorization-record/1`) must carry a resolved
+`authorization_reference`, `operator`, `session`, `prereg_version`, an
+`issued_at`/`expires_at` window (`YYYY-MM-DDTHH:MM:SSZ`), base-disk and plan
+references with lowercase SHA-256 values, the approved `workload` (quest,
+wave, party, speed policy, non-negative AP cap), a quiet-window reference
+with rules, and explicit confirmations. Its scope must be exactly
+`d2_combined_validation` with `stage_a` and `seventy_second_capture` both
+`false`.
+
+The checker rejects incomplete, expired, not-yet-valid, mismatched (when
+`--base-disk`/`--plan` files are supplied) and placeholder records
+(`UNRESOLVED`, `TBD`, `N/A`, `PENDING`, ...), unknown fields included.
+
+When `--base-disk` or `--plan` is supplied, its resolved path and SHA-256
+must match the corresponding record reference. Relative paths are resolved
+against the process working directory, with symlinks resolved and host
+case normalization applied. Without a supplied file, its reference is
+checked for shape only.
+
+When `--plan` is supplied, selected header and session fields are checked
+(`d2-combined-runner/1`, plan-only flags and status, loopback serial, stdio
+QMP). Authorization reference, operator, base disk, workload, quiet window
+and AP cap must match the record. This is not full D-2 plan schema validation
+or evidence that the plan is executable.
+
+**Record validation is not MASTER approval.** A record is a claim about an
+approval; the tool cannot verify that the approval exists and never grants
+authorization. Exit 0 means the document is well formed and in scope - the
+authorization reference must still be checked against the real approval
+record by the operator. Duplicate JSON keys at any depth are rejected.
+Stage-A, D-2 and the 70 s capture remain separate, withheld decisions.
+
 ## Licensing
 
 The driver is an independent reimplementation of a published method
