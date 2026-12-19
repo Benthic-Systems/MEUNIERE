@@ -18,6 +18,10 @@
   },
   "consent": {"live_taps": false, "live_serial": null},
   "park_on_unknown": true,
-  "tap_delay_ms": 0,
+  "results_dismiss": {"enabled": false, "template": null, "coord": null, "max_taps": 1},
+  "tap_delay_ms": 200,
+  "pre_attack_settle_ms": 1000,
+  "post_card_timeout_ms": 45000,
+  "render_wait_ms": 800,
   "templates_dir": null
 }
