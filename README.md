@@ -214,6 +214,31 @@ screenshot path, its hash, the crop rect, the size and the template hash
 are recorded in `templates/PROVENANCE.tsv`, and the report in `docs/`
 repeats the table. Rebuild with `python tools/build_templates.py`.
 
+## D-6 tool-hash manifest
+
+`tools/d6_manifest.py` is an offline generator/verifier for the D-6 tool
+freeze. It records the SHA-256 of explicitly listed tool files, configuration
+files and the rendered D-2 plan in one JSON manifest
+(`d6-tool-manifest/1`: the declared root plus sorted `path`/`role`/`sha256`/
+`size` entries), and later verifies that a tree still matches it:
+
+```powershell
+python tools/d6_manifest.py generate --root . --manifest d6-manifest.json `
+    --tool zerosail_driver/live.py --config config/example-fixed-slot.json `
+    --plan out/d2-plan.json
+python tools/d6_manifest.py verify --root . --manifest d6-manifest.json
+```
+
+Generation resolves and hashes everything before writing anything, and
+refuses missing files, duplicate paths, unknown roles and paths outside the
+declared root (symlinks are followed). Verification fails closed on a missing
+file, a hash or size mismatch, duplicate entries, a path that escapes the
+root, a manifest recorded for a different root, or a malformed manifest, and
+reports every error it finds. Exit codes: 0 success, 1 any error.
+
+The verifier establishes file integrity only. It grants no authorization:
+Stage-A and D-2 remain separate decisions, both currently withheld.
+
 ## Licensing
 
 The driver is an independent reimplementation of a published method
