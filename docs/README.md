@@ -4,8 +4,8 @@ These records describe the driver design and the limits of its validation.
 
 ## Start here
 
-- [Hybrid driver](zerosail-hybrid-driver-2026-12-16.md) — design overview.
-- [Live-command design](zerosail-live-command-2026-12-16.md) — design and boundaries.
+- [Hybrid driver](zerosail-hybrid-driver-2026-12-16.md). Introduces the design.
+- [Live-command design](zerosail-live-command-2026-12-16.md). Explains the design and its boundaries.
 
 ## Validation records
 
