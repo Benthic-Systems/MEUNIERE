@@ -43,16 +43,16 @@ zerosail_driver/   the package
 
 ## Install
 
-Host Python is 3.14.8. Create a dedicated venv and install the two
+Use Python 3.14.11 for the pinned offline environment. Create a dedicated venv and install the two
 dependencies (never into the base environment):
 
 ```
 python -m venv <venv-dir>
-<venv-dir>\Scripts\python.exe -m pip install opencv-python-headless numpy
+<venv-dir>\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Versions used: Python 3.14.8, opencv-python-headless 5.1.0.95 (OpenCV
-5.1.0), NumPy 2.5.5. No other dependency is required.
+Pinned dependencies are opencv-python-headless 5.1.0.95 (OpenCV 5.1.0)
+and NumPy 2.5.5. The earlier offline baseline used Python 3.14.8.
 
 ## Usage
 
