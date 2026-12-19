@@ -1,6 +1,6 @@
 generated=20261216T085649Z
 python=3.14.8 | packaged by Anaconda, Inc. | (main, Oct  1 2026, 20:25:10) [MSC v.1942 64 bit (AMD64)]
-executable=C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv\Scripts\python.exe
+executable=<python>
 opencv=5.1.0
 numpy=2.5.5
 platform=Windows-11-10.0.26300-SP0
