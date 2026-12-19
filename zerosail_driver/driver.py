@@ -2,6 +2,14 @@
 
 The driver is transport-agnostic.  With DryRunTransport it replays
 recorded frames and records taps in memory; nothing is spawned.
+
+Pacing scope: the only supported CLI path that constructs ``Driver`` is
+``dryrun`` with ``DryRunTransport`` (``is_dry_run`` true), which never
+sleeps.  The non-dry-run branch below shares the configured
+``tap_delay_ms`` field (default 200, the same field the live command
+uses) for backward compatibility: a library user who calls ``Driver``
+directly with a non-dry-run transport gets that configured delay between
+taps.
 """
 
 import time
@@ -92,9 +100,14 @@ class Driver:
                 result.park_frame = frame.source
                 result.park_reason = action.reason
                 break
-            if action.taps:
-                self.waves.note_attack()
-                turn += 1
+            if action.taps and action.kind != "dismiss":
+                # A dismissal is not an attack, and a turn counts only
+                # once the Attack tap has actually been emitted as the
+                # final tap of the sequence.
+                if tuple(action.taps[-1]) == tuple(
+                        self.config["cards"]["attack_coord"]):
+                    self.waves.note_attack()
+                    turn += 1
         return result
 
     def _save_decision(self, frame, state, action, seq):
