@@ -4,7 +4,9 @@ A small, deliberately non-adaptive driver that combines an FGA-style
 authored policy (a text config that says what to tap) with FGO-py-style
 host-side detection (OpenCV template matching over adb screenshots).
 
-## Status and honest limits
+<a name="status-and-honest-limits"></a>
+
+## Status
 
 - Live prep sessions have run on disposable VM clones with logged taps and
   preserved evidence (live-prep, card-select, turn-boundary, turn-retest,
@@ -41,7 +43,9 @@ tools/             template builder and acceptance harness
 zerosail_driver/   the package
 ```
 
-## Install
+<a name="install"></a>
+
+## Getting started
 
 Use Python 3.14.11 for the pinned offline environment. Create a dedicated venv and install the two
 dependencies (never into the base environment):
@@ -242,6 +246,12 @@ reports every error it finds. Exit codes: 0 success, 1 any error.
 
 The verifier establishes file integrity only. It grants no authorization:
 Stage-A and D-2 remain separate decisions, both currently withheld.
+
+## Documentation
+
+- [Technical documentation](docs/)
+- [Usage](#usage)
+- [Licensing and provenance](#licensing)
 
 ## Licensing
 
