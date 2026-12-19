@@ -280,7 +280,7 @@ simulator; none of them covers a live step, by design.
 ## 9. Boundaries
 
 - Stage-A: unchanged; this document does not execute it and does not alter
-  its authorization state, which remains WITHHELD. Stage-A has its own
+  its authorization state, which remains WITHHELD. Stage-A requires separate
   authorization for the G1/G2/G5 session; its evidence is an input to D-2,
   not a substitute for D2-G0..G7, and D-2 combined-run evidence may not be
   required from it.
