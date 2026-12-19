@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 SCHEMA_VERSION = "d5-authorization-record/1"
 ACTIVITY = "d2_combined_validation"
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+STAMP_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 PLAN_SCHEMA_VERSION = "d2-combined-runner/1"
 PLAN_STATUS = "PLAN_ONLY_NOT_AUTHORIZATION"
 PLAN_SESSION_KEYS = frozenset((
@@ -107,7 +108,7 @@ def _check_text(value, label, errors):
 
 
 def _parse_stamp(value):
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not STAMP_PATTERN.fullmatch(value):
         return None
     try:
         return datetime.strptime(value, STAMP_FORMAT).replace(
@@ -141,24 +142,37 @@ def _check_file_ref(value, label, actual_path, errors):
     ref = _check_object(value, label, FILE_REF_KEYS, errors)
     if ref is None:
         return
-    _check_text(ref.get("path"), label + ".path", errors)
+    path_ok = _check_text(ref.get("path"), label + ".path", errors)
     digest = ref.get("sha256")
     if not _is_hex64(digest):
         errors.append("%s.sha256 missing/invalid (64 lowercase hex required)"
                       % label)
         digest = None
     if actual_path is not None:
-        if not os.path.isfile(actual_path):
-            errors.append("%s: file not found: %r" % (label, actual_path))
-        elif digest is not None:
-            actual = sha256_file(actual_path)
-            if actual != digest:
-                errors.append("%s sha256 mismatch: record %s != file %s (%r)"
-                              % (label, digest, actual, actual_path))
+        # Relative paths in both the record and CLI are relative to the
+        # process working directory. Resolve symlinks and normalize case
+        # according to the host OS before comparing.
+        try:
+            if path_ok:
+                recorded = os.path.normcase(os.path.realpath(ref["path"]))
+                supplied = os.path.normcase(os.path.realpath(actual_path))
+                if recorded != supplied:
+                    errors.append("%s path mismatch: record %r != supplied %r"
+                                  % (label, ref["path"], actual_path))
+            if not os.path.isfile(actual_path):
+                errors.append("%s: file not found: %r" % (label, actual_path))
+            elif digest is not None:
+                actual = sha256_file(actual_path)
+                if actual != digest:
+                    errors.append("%s sha256 mismatch: record %s != file %s (%r)"
+                                  % (label, digest, actual, actual_path))
+        except (OSError, ValueError) as exc:
+            errors.append("%s: cannot read %r: %s: %s"
+                          % (label, actual_path, type(exc).__name__, exc))
 
 
 def _check_plan(plan, record, errors):
-    """Schema-check the rendered D-2 plan and match it to the record."""
+    """Check selected plan header/session fields, not the full plan schema."""
     if not isinstance(plan, dict):
         errors.append("plan document must be a JSON object")
         return
@@ -236,9 +250,9 @@ def validate_record(record, now=None, base_disk_path=None, plan_path=None,
     """Return a list of errors for ``record`` (empty = well formed).
 
     ``now`` overrides the current UTC time; ``base_disk_path`` and
-    ``plan_path`` are the actual files whose hashes must match the record.
-    ``plan_document`` is the parsed rendered plan: its schema is checked
-    and its session fields must match the record.
+    ``plan_path`` are the files whose resolved paths and hashes must match.
+    ``plan_document`` is the parsed rendered plan: selected header and
+    session fields are checked against the record, not the full schema.
     """
     errors = []
     if not isinstance(record, dict):
@@ -358,8 +372,7 @@ def main(argv=None):
                        help="actual base disk whose SHA-256 must match")
     check.add_argument("--plan", default=None,
                        help="actual rendered plan whose SHA-256 must match; "
-                            "its schema is checked and its session fields "
-                            "must match the record")
+                            "selected header and session fields are checked against the record")
     args = parser.parse_args(argv)
 
     now = None

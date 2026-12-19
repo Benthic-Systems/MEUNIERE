@@ -262,10 +262,17 @@ The checker rejects incomplete, expired, not-yet-valid, mismatched (when
 `--base-disk`/`--plan` files are supplied) and placeholder records
 (`UNRESOLVED`, `TBD`, `N/A`, `PENDING`, ...), unknown fields included.
 
-When `--plan` is supplied, the plan document is also schema-checked
-(`d2-combined-runner/1`, `PLAN_ONLY_NOT_AUTHORIZATION`, loopback serial,
-stdio QMP) and its session fields - authorization reference, operator, base
-disk, workload, quiet window, AP cap - must match the record.
+When `--base-disk` or `--plan` is supplied, its resolved path and SHA-256
+must match the corresponding record reference. Relative paths are resolved
+against the process working directory, with symlinks resolved and host
+case normalization applied. Without a supplied file, its reference is
+checked for shape only.
+
+When `--plan` is supplied, selected header and session fields are checked
+(`d2-combined-runner/1`, plan-only flags and status, loopback serial, stdio
+QMP). Authorization reference, operator, base disk, workload, quiet window
+and AP cap must match the record. This is not full D-2 plan schema validation
+or evidence that the plan is executable.
 
 **Record validation is not MASTER approval.** A record is a claim about an
 approval; the tool cannot verify that the approval exists and never grants
