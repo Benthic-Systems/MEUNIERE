@@ -14,6 +14,10 @@ host-side detection (OpenCV template matching over adb screenshots).
 - The driver is not validated against a guest. A `live` command exists,
   but the current branch's settle/polling and results-display work is
   UNVALIDATED against a live guest; the offline suite mocks adb.
+- The post-pick marker guard is merged on this branch but DEFAULT OFF
+  (`marker_confirm.enabled` is false). Real badge recognition is
+  unvalidated: the positive path is a synthetic fixture, and the only real
+  images are saved-frame negatives (no badges or two badges).
 - The next step is piggyback validation in a prep VM session, never
   inside a measured window (see the live hard rule below).
 - The offline acceptance numbers come from recorded 1024x768 frames
