@@ -8,6 +8,43 @@ from zerosail_driver import config as config_module
 from zerosail_driver.config import ConfigError
 
 REPO = Path(__file__).resolve().parent.parent
+SCHEMA_PATH = REPO / "config" / "schema.json"
+
+
+def _json_type(value):
+    """JSON type name of a Python default value."""
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if value is None:
+        return "null"
+    if isinstance(value, dict):
+        return "object"
+    raise AssertionError("unexpected default value %r" % (value,))
+
+
+def _declared_types(node):
+    """JSON types a schema node declares via type/const/enum/oneOf."""
+    types = set()
+    declared = node.get("type")
+    if isinstance(declared, str):
+        types.add(declared)
+    elif isinstance(declared, list):
+        types.update(declared)
+    if "const" in node:
+        types.add(_json_type(node["const"]))
+    for value in node.get("enum", []):
+        types.add(_json_type(value))
+    for option in node.get("oneOf", []):
+        types |= _declared_types(option)
+    return types
 
 
 class ConfigTests(unittest.TestCase):
@@ -67,6 +104,9 @@ class ConfigTests(unittest.TestCase):
         cases = [
             ({"mode": "fixed-slot"}, "config_version"),
             ({"config_version": 2, "mode": "fixed-slot"}, "config_version"),
+            ({"config_version": True, "mode": "fixed-slot"}, "config_version"),
+            ({"config_version": 1.0, "mode": "fixed-slot"}, "config_version"),
+            ({"config_version": "1", "mode": "fixed-slot"}, "config_version"),
             ({"config_version": 1}, "mode"),
             (dict(base, mode="adaptive"), "mode"),
             (dict(base, colour="red"), "colour"),
@@ -90,6 +130,10 @@ class ConfigTests(unittest.TestCase):
                                  "live_serial": "127.0.0.1:5554"}),
              "consent.live_serial"),
             (dict(base, park_on_unknown=False), "park_on_unknown"),
+            (dict(base, marker_confirm=True), "marker_confirm"),
+            (dict(base, marker_confirm={"enabled": 1}), "marker_confirm.enabled"),
+            (dict(base, marker_confirm={"enabled": "yes"}), "marker_confirm.enabled"),
+            (dict(base, marker_confirm={"extra": 1}), "marker_confirm.extra"),
             (dict(base, tap_delay_ms=-1), "tap_delay_ms"),
             (dict(base, pre_attack_settle_ms=-1), "pre_attack_settle_ms"),
             (dict(base, pre_attack_settle_ms=True), "pre_attack_settle_ms"),
@@ -120,6 +164,74 @@ class ConfigTests(unittest.TestCase):
                 config_module.validate_config(document)
             messages = " | ".join(ctx.exception.messages)
             self.assertIn(needle, messages, msg=repr(document))
+
+    def test_config_version_requires_strict_integer(self):
+        # Regression: True == 1 and 1.0 == 1 in Python, so a bare
+        # equality check let JSON true / 1.0 pass as version 1.
+        for bad in (True, False, 1.0, "1", [1], None):
+            with self.assertRaises(ConfigError, msg=repr(bad)) as ctx:
+                config_module.validate_config(
+                    {"config_version": bad, "mode": "fixed-slot"})
+            self.assertIn("config_version",
+                          " | ".join(ctx.exception.messages), msg=repr(bad))
+        cfg = config_module.validate_config(
+            {"config_version": 1, "mode": "fixed-slot"})
+        self.assertEqual(cfg["config_version"], 1)
+
+    def test_marker_confirm_and_adb_timeout_accepted(self):
+        cfg = config_module.validate_config({
+            "config_version": 1, "mode": "fixed-slot",
+            "marker_confirm": {"enabled": True},
+            "adb_timeout_ms": 1,
+        })
+        self.assertTrue(cfg["marker_confirm"]["enabled"])
+        self.assertEqual(cfg["adb_timeout_ms"], 1)
+
+    def _check_schema_node(self, value, node, path):
+        if isinstance(value, dict):
+            self.assertEqual(node.get("type"), "object", path)
+            self.assertIs(node.get("additionalProperties"), False, path)
+            properties = node.get("properties", {})
+            self.assertEqual(sorted(properties), sorted(value), path)
+            for key, child_value in value.items():
+                child_path = "%s.%s" % (path, key) if path else key
+                self._check_schema_node(child_value, properties[key], child_path)
+            return
+        declared = _declared_types(node)
+        if isinstance(value, list):
+            self.assertIn("array", declared, path)
+            items = node.get("items")
+            if items is not None:
+                for index, element in enumerate(value):
+                    self._check_schema_node(element, items,
+                                            "%s[%d]" % (path, index))
+            return
+        actual = _json_type(value)
+        if actual == "integer":
+            # JSON Schema has one number family; integer defaults must
+            # still be declared as integer or number.
+            self.assertTrue(declared & {"integer", "number"}, path)
+        elif actual == "number":
+            self.assertIn("number", declared, path)
+        else:
+            self.assertIn(actual, declared, path)
+
+    def test_schema_matches_validator(self):
+        # Every validator/default key must be documented in schema.json
+        # (and vice versa) at every nesting level, with compatible types.
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        self._check_schema_node(config_module.DEFAULT_CONFIG, schema, "")
+
+    def test_schema_constraints_for_marker_confirm_and_adb_timeout(self):
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        properties = schema["properties"]
+        marker = properties["marker_confirm"]
+        self.assertEqual(marker["type"], "object")
+        self.assertIs(marker["additionalProperties"], False)
+        self.assertEqual(marker["properties"]["enabled"], {"type": "boolean"})
+        adb = properties["adb_timeout_ms"]
+        self.assertEqual(adb["type"], "integer")
+        self.assertEqual(adb["minimum"], 1)
 
     def test_live_consent_with_pinned_serial_is_valid(self):
         cfg = config_module.validate_config({
