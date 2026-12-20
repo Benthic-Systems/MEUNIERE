@@ -54,7 +54,7 @@ covers nor enables it.
 ## 3. Offline checks already completed (2026-12-19)
 
 - Full offline suite in the pinned venv
-  (`C:\Users\alyss\AppData\Local\Temp\opencode\zerosail-driver-venv`):
+  (`%TEMP%\zerosail-driver-venv`):
   **175 tests OK (2 skipped)** at `4612a04`.
 - `config-validate` on both examples: `example-fixed-slot.json` OK,
   `example-np-aware.json` OK (exit 0 each).
