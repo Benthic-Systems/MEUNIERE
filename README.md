@@ -163,6 +163,7 @@ are rejected. Coordinates are in 1024x768 screenshot/guest space.
 | `consent.live_taps` | must be true before AdbTransport will even construct |
 | `consent.live_serial` | must equal the pinned serial `127.0.0.1:5556` |
 | `park_on_unknown` | must be true; unrecognised screens park |
+| `marker_confirm.enabled` | post-pick confirmation gate: when true, the post-card poll requires a fresh 1st/2nd/3rd badge match on `cards.order` before the Attack bridge; otherwise it parks with the cards already sent once (never repeated) (default false; no validated visual marker source exists) |
 | `results_dismiss.enabled` / `.coord` / `.template` / `.max_taps` | optional chain-bonus results-display handling: template path (null = the state can never be detected), one allowlisted dismissal tap per detected display capped by `max_taps` (default disabled; template and coordinate UNVALIDATED) |
 | `tap_delay_ms` | live only: delay between consecutive card taps (default 200) |
 | `pre_attack_settle_ms` | live only: one-time wait after the final card tap before post-card polling (default 1000) |
