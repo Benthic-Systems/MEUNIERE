@@ -18,6 +18,10 @@ validation. The driver is both a tap source and a screen capturer, so it must
 be ABSENT from any tracefs / SurfaceFlinger-sampler window (README hard rule;
 `docs/zerosail-d2-combined-validation-acceptance-2026-12-18.md`).
 
+Testing coordination (current recommendation): Stage-A first, then D-2 after
+its separate approval, then MEUNIERE in a separate prep window. This pilot is
+last in that order and must not overlap either earlier session.
+
 If the upcoming VM test is the D-2 combined validation instead, STOP: D-2 is
 not authorized and is a separate decision chain
 (`docs/zerosail-d2-combined-validation-acceptance-2026-12-18.md`,
@@ -76,9 +80,16 @@ turn transitions; exact adb device strings. Full list:
 - Explicit user authorization for THIS exact session (none exists now), plus
   sole operator, quiet host, and one VM/emulator at a time host-wide (QEMU and
   LDPlayer count together).
-- Disposable clone of `bliss-data-userclone.qcow2` over the baseline; record
-  the baseline and userclone SHA-256 before launch and restore/verify both
-  after with VM-down renames only (never wipe).
+- Fresh disposable child overlay over the read-only base recorded in the D1
+  JSON (`d2_d1_canonical_launch.json`): currently
+  `E:\zero-sail\images\bliss-data-preseeded-2.142.0-20261218.qcow2`,
+  8,595,570,688 B, SHA-256 `dc3a7097dd0bdd26a7ec04f14c3d988fb4e1f1327003a5dc20f5dcd0ee277b1a`,
+  status `B1_OPTION_A_PRESEEDED_READ_ONLY_BASE_PENDING_MASTER_D1_APPROVAL` - do
+  not boot it for a pilot until D1 is approved. Never boot a base directly.
+  Preserve the original base (`bliss-data-userclone.qcow2`, `b7f7ebcd...41c5`),
+  the source smoke overlay (`4862f388...bc68`) and the baseline
+  (`47478ED3...2461`); record every parent hash before launch and verify it
+  unchanged after, with VM-down renames only (never wipe).
 - Pinned adb `E:\digitalis\part2\sdk\platform-tools\adb.exe`; explicit
   `adb connect 127.0.0.1:5556`; stale LAN serial disconnected host-side;
   `adb devices` shows exactly one device, `127.0.0.1:5556` in state
@@ -141,7 +152,8 @@ Evidence to record:
   directory with `audit.jsonl`, driver stdout/stderr and exit code.
 - STOP file timestamp; QEMU exit code; VM count 0; `adb devices` empty at
   closeout.
-- Disk hashes: baseline and userclone restored EXACT; used clone preserved.
+- Disk hashes: every read-only parent (baseline, userclone, source smoke
+  overlay, D1 base) verified unchanged; used clone preserved.
 - AP spent, SQ, refills, apples, purchases accounting.
 - `manifest.csv` of the evidence directory.
 
