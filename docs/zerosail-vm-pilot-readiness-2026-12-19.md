@@ -99,15 +99,39 @@ turn transitions; exact adb device strings. Full list:
 Stop and park (never retry blind, never tune mid-session):
 
 - Any identity/display/version/adb gate mismatch: STOP before driving.
-- Consent or device refusal: exit 2, zero taps.
+- Consent refusal (missing flag or config gate): exit 2, zero taps.
 - Unrecognised screen: PARK with frame hash and zero taps.
 - Not strictly ATTACK_READY within `post_card_timeout_ms`: cards are sent
   once and Attack is NOT tapped. The chain-bonus results display is the known
   case (item B): park.
 - Rogue coordinate or non-Attack final tap: park with zero taps.
-- WaveError or transport error/timeout: exit 1; park.
+- WaveError: parked, exit 0, zero taps.
+- Transport failure after the card taps began or during the post-card poll:
+  parked, exit 0, with the attempted taps recorded; a timed-out tap has an
+  unknown outcome, which the park reason states.
 - Unexpected dialog or unknown state: USER INTERVENTION REQUIRED with
   screencap and resume point.
+
+Exit codes (verified against `zerosail_driver/cli.py` and `live.py`):
+
+- **0 = clean stop**: `--max-steps` reached, policy completion (no taps), OR
+  a PARK. A parked session returns 0, so the exit code alone never means
+  "safe to continue".
+- **1 = an uncaught error escaped the run**: for example the adb
+  connect/device check failed (missing, extra or offline serial), a screencap
+  at the start of a step failed, a dismissal tap failed, replay frames ran
+  out, or a detection error. No summary JSON is printed; read stderr.
+- **2 = refused before driving or bad arguments**: invalid config, missing
+  consent flag or config gate, np-aware live, `--max-steps` < 1, or a
+  transport/detector construction refusal.
+- Caution: a WaveError, or a transport failure mid-sequence or in the poll,
+  does NOT return 1 - it parks and returns 0.
+
+After every run, before acting, inspect: the summary's `result.parked`,
+`park_reason`, `park_step`, `park_frame_sha256`, `result.taps` and
+`result.states`; the per-step audit JSONL action (including the taps
+attempted for a parked sequence); and the saved frames. A parked run is a
+decision point for the operator, not a pass.
 
 Evidence to record:
 
