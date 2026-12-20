@@ -123,6 +123,25 @@ class D5AuthorizationRecordTests(unittest.TestCase):
         errors = self._errors(record)
         self.assertEqual(sum("placeholder" in e for e in errors), 2)
 
+    def test_template_placeholders_are_rejected(self):
+        values = ("[ENTER EXACT QUEST]", "<quest>", "${QUEST}",
+                  "&lt;quest&gt;", "UNRESOLVED: quest", "session-${ID}")
+        for value in values:
+            for field in ("authorization_reference", "workload.quest",
+                          "workload.party", "quiet_window.reference"):
+                with self.subTest(value=value, field=field):
+                    record = _record()
+                    parts = field.split(".")
+                    target = record if len(parts) == 1 else record[parts[0]]
+                    target[parts[-1]] = value
+                    errors = self._errors(record)
+                    self.assertTrue(any(field + " is a placeholder" in e
+                                        for e in errors), errors)
+        record = _record()
+        record["workload"]["quest"] = "[Special Event] Chapter 1"
+        record["workload"]["party"] = "Party [A]"
+        self.assertEqual(self._errors(record), [])
+
     def test_expiry_window_is_enforced(self):
         late = datetime(2026, 12, 19, 2, 0, tzinfo=timezone.utc)
         early = datetime(2026, 12, 18, 19, 0, tzinfo=timezone.utc)

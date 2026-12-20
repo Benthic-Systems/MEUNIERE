@@ -268,7 +268,8 @@ with rules, and explicit confirmations. Its scope must be exactly
 
 The checker rejects incomplete, expired, not-yet-valid, mismatched (when
 `--base-disk`/`--plan` files are supplied) and placeholder records
-(`UNRESOLVED`, `TBD`, `N/A`, `PENDING`, ...), unknown fields included.
+(`UNRESOLVED`, `TBD`, `N/A`, `PENDING`, and unfilled template fields),
+unknown fields included.
 
 When `--base-disk` or `--plan` is supplied, its resolved path and SHA-256
 must match the corresponding record reference. Relative paths are resolved

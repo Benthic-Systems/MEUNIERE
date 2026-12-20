@@ -69,6 +69,11 @@ PLACEHOLDERS = frozenset((
     "UNAPPROVED", "PLACEHOLDER", "TODO", "EXAMPLE",
 ))
 
+# Reject unfilled template fields, including embedded substitutions.
+TEMPLATE_PLACEHOLDER = re.compile(
+    r"\$\{[^{}\r\n]+\}|<[^<>\r\n]+>|&lt;[^&\r\n]+&gt;|"
+    r"\[(?:ENTER|INSERT|REPLACE|TODO|TBD|TBA|PENDING|UNRESOLVED|PLACEHOLDER)\b[^\]\r\n]*\]", re.IGNORECASE)
+
 _CHUNK = 1 << 20
 
 
@@ -91,7 +96,9 @@ def _is_hex64(value):
 
 def _is_placeholder(value):
     normalized = " ".join(value.strip().upper().replace("-", "_").split())
-    if normalized in PLACEHOLDERS:
+    if normalized in PLACEHOLDERS or TEMPLATE_PLACEHOLDER.search(value):
+        return True
+    if re.match(r"^(?:UNRESOLVED|TBD|TBA|PENDING|PLACEHOLDER|TODO)\s*[:=]", normalized):
         return True
     return not any(c.isalnum() for c in normalized)
 
