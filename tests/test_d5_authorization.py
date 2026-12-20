@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -158,6 +159,7 @@ class D5AuthorizationRecordTests(unittest.TestCase):
         digest = hashlib.sha256(plan_bytes).hexdigest()
         record = _record()
         record["plan"]["sha256"] = digest
+        record["plan"]["path"] = path
         self.assertEqual(
             self._errors(record, plan_path=path,
                          plan_document=json.loads(plan_bytes)), [])
@@ -167,6 +169,38 @@ class D5AuthorizationRecordTests(unittest.TestCase):
         self.assertTrue(any("sha256 mismatch" in e for e in errors), errors)
         self.assertTrue(any("file not found" in e for e in self._errors(
             _record(), plan_path=os.path.join(tmp, "missing.json"))))
+
+    def test_file_reference_paths_must_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "base.bin"
+            other = Path(tmp) / "other.bin"
+            path.write_bytes(b"same bytes")
+            other.write_bytes(b"same bytes")
+            record = _record()
+            record["base_disk"] = {"path": str(path), "sha256": d5.sha256_file(path)}
+            self.assertEqual(self._errors(record, base_disk_path=str(path)), [])
+            equivalent = os.path.join(tmp, ".", "base.bin")
+            self.assertEqual(self._errors(record, base_disk_path=equivalent), [])
+            errors = self._errors(record, base_disk_path=str(other))
+            self.assertTrue(any("path mismatch" in e for e in errors), errors)
+
+    def test_file_read_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "base.bin"
+            path.write_bytes(b"data")
+            record = _record()
+            record["base_disk"] = {"path": str(path), "sha256": d5.sha256_file(path)}
+            with mock.patch.object(d5, "sha256_file", side_effect=PermissionError("denied")):
+                errors = self._errors(record, base_disk_path=str(path))
+            self.assertTrue(any("cannot read" in e and "PermissionError" in e
+                                for e in errors), errors)
+
+    def test_timestamps_require_exact_width(self):
+        for bad in ("2026-1-18T20:00:00Z", "2026-12-18T2:00:00Z",
+                    "2026-12-18T20:0:00Z", "2026-12-18T20:00:00Z\n"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(d5._parse_stamp(bad))
+        self.assertIsNotNone(d5._parse_stamp("2026-12-18T20:00:00Z"))
 
     def test_workload_and_ap_cap_are_checked(self):
         for bad in (-1, True, 1.5, "5"):
@@ -193,7 +227,7 @@ class D5AuthorizationRecordTests(unittest.TestCase):
 
     # -- plan cross-check ---------------------------------------------
 
-    def test_plan_schema_is_validated(self):
+    def test_plan_header_and_session_are_checked(self):
         cases = [
             lambda p: p.__setitem__("schema_version", "other/1"),
             lambda p: p.__setitem__("status", "AUTHORIZED"),
@@ -245,6 +279,7 @@ class D5AuthorizationRecordTests(unittest.TestCase):
             with open(plan_path, "rb") as handle:
                 record["plan"]["sha256"] = hashlib.sha256(
                     handle.read()).hexdigest()
+            record["plan"]["path"] = plan_path
             record_path = self._write(tmp, record)
             code, out, err = self._cli(
                 ["check", "--record", record_path, "--plan", plan_path,
@@ -333,6 +368,7 @@ class D5AuthorizationRecordTests(unittest.TestCase):
             with open(plan_path, "rb") as handle:
                 record["plan"]["sha256"] = hashlib.sha256(
                     handle.read()).hexdigest()
+            record["plan"]["path"] = plan_path
             record_path = self._write(tmp, record)
 
             code, out, err = self._cli(
