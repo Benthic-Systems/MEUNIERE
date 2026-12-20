@@ -115,7 +115,10 @@ def validate_config(raw):
     errors = []
     if "config_version" not in raw:
         errors.append("config_version: required")
-    elif raw["config_version"] != SCHEMA_VERSION:
+    elif (not _is_int(raw["config_version"])
+          or raw["config_version"] != SCHEMA_VERSION):
+        # Type-check first: JSON true compares equal to 1 in Python
+        # (True == 1), and a float 1.0 would pass a bare == too.
         errors.append("config_version: expected %d" % SCHEMA_VERSION)
     if "mode" not in raw:
         errors.append("mode: required")

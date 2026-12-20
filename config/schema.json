@@ -7,7 +7,10 @@
   "additionalProperties": false,
   "required": ["config_version", "mode"],
   "properties": {
-    "config_version": {"const": 1},
+    "config_version": {
+      "type": "integer", "const": 1,
+      "description": "Must be the integer 1. The validator also rejects booleans and floats (JSON true and 1.0)."
+    },
     "mode": {"enum": ["fixed-slot", "np-aware"]},
     "screen": {
       "type": "object",
@@ -91,6 +94,14 @@
       }
     },
     "park_on_unknown": {"const": true},
+    "marker_confirm": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Post-pick confirmation gate. When enabled, the post-card poll in the live session requires a fresh 1st/2nd/3rd badge match on cards.order before the Attack bridge; otherwise it parks with the cards already sent once (never repeated). Off by default because no validated visual marker source exists.",
+      "properties": {
+        "enabled": {"type": "boolean"}
+      }
+    },
     "results_dismiss": {
       "type": "object",
       "additionalProperties": false,
@@ -126,6 +137,10 @@
     "render_wait_ms": {
       "type": "integer", "minimum": 0,
       "description": "Live only: settle time after a tap sequence before the next screencap, and the poll interval during the post-card wait. The default 800 comes from a single prep-session observation, not a validated universal guarantee. Unvalidated against a guest."
+    },
+    "adb_timeout_ms": {
+      "type": "integer", "minimum": 1,
+      "description": "Live only: subprocess timeout for every adb call. A timed-out call becomes a transport error - during a step it parks without Attack, before the first step it exits with an error. Default 30000."
     },
     "templates_dir": {"oneOf": [{"type": "null"}, {"type": "string"}]}
   }
